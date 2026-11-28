@@ -11,6 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>1.1.1</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>VRC Stream Server</Product>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
