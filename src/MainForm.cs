@@ -202,29 +202,53 @@ namespace VrcStreamServer
             return col;
         }
 
-        // 言語を切り替える（画面を作り直すため、アプリを再起動する）
+        // 言語を切り替える。画面だけ作り直し、サーバー・視聴者の接続・ログはそのまま続ける
         void OnLanguageChanged()
         {
             string code = L.Codes[Math.Max(0, cboLang.SelectedIndex)];
             if (code == L.Lang) return;
-            string prev = L.Lang;
-            L.Set(code);   // 確認の文は新しい言語で出す
-            if (MessageBox.Show(this, L.T("言語を切り替えるには、アプリを再起動します（サーバーも止まります）。再起動しますか？"), Text,
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-            {
-                L.Set(prev);
-                cboLang.SelectedIndex = Array.IndexOf(L.Codes, prev);
-                return;
-            }
+            L.Set(code);
             if (settings != null) { settings.Lang = code; settings.Save(SettingsPath); }
             else try
             {
-                var s = Settings.LoadOrCreate(SettingsPath, out _); s.Lang = code; s.Save(SettingsPath);
+                var st = Settings.LoadOrCreate(SettingsPath, out _); st.Lang = code; st.Save(SettingsPath);
             }
             catch { }
-            StopServer();
-            Application.Restart();
-            Environment.Exit(0);
+            BeginInvoke((Action)RebuildUi);   // 選択中のコンボボックス自身を作り直すので、イベントが終わってから
+        }
+
+        void RebuildUi()
+        {
+            int tab = tabs.SelectedIndex;
+            string log = txtLog.Text, progress = lblProgress.Text;
+            bool startOn = btnStart.Enabled, portOn = btnPort.Enabled, keyOn = btnNewKey.Enabled, listOn = btnPortList.Enabled;
+            var size = ClientSize;
+
+            SuspendLayout();
+            var old = Controls.Cast<Control>().ToList();
+            Controls.Clear();
+            foreach (var c in old) c.Dispose();
+            Font = new Font(L.FontName, 9.5f);
+            BuildUi();
+            ClientSize = size;
+            tabs.SelectedIndex = tab;
+            txtLog.Text = log; txtLog.SelectionStart = log.Length; txtLog.ScrollToCaret();
+            btnStart.Enabled = startOn; btnPort.Enabled = portOn; btnNewKey.Enabled = keyOn; btnPortList.Enabled = listOn;
+            btnStart.Text = server != null ? L.T("サーバー停止") : L.T("サーバー起動");
+            ResumeLayout(true);
+
+            if (!ready) { SetState(L.T("準備中"), Color.DimGray); lblProgress.Text = progress; UpdateHealth(); return; }
+            mape = MapE.Detect(net?.Ipv6);   // 回線名を新しい言語で作り直す
+            PopulateNetworks();
+            RefreshInfo();
+            selfInit = true; chkSelf.Checked = settings.SelfGlobal; selfInit = false;
+            if (server == null) SetState(L.T("停止中"), Color.DimGray);
+            else SetState(L.T("配信待ち"), Warn);   // 次の状態取得（2 秒以内）で正しい表示に戻る
+            UpdateReachLabels();
+            UpdateHealth();
+            _ = CheckFirewallAsync(false);
+            _ = EnsureSelfAccessAsync(false);
+            PollStatus();
         }
 
         // 上のひとこと：今どうなっているか、何をすればよいか
