@@ -1,0 +1,32 @@
+# VRC Stream Server
+
+[日本語](README.md) | [English](README.en.md) | **中文（简体）** | [한국어](README.ko.md)
+
+从自己的 Windows 电脑，以低延迟把 OBS 直播送到 VRChat 里的朋友那里。
+
+## 下载
+
+从 [Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases) 下载 `VrcStreamServer.exe` 并运行即可（无需安装，Windows 10/11）。
+
+## 使用方法
+
+1. 把界面 **①** 中的服务器和串流密钥粘贴到 OBS（设置 → 直播 → 服务「自定义」）
+2. 点击 **「启动服务器」**，然后在 OBS 中开始直播
+3. 把 **③** 中的 URL 粘贴到 VRChat 的视频播放器
+
+顶部那一行显示 **「✔ 准备就绪」** 即完成。出现 **「⚠」** 时按照提示操作。
+
+## 重要事项
+
+- **需要在路由器上做端口转发**（只有直播的人需要，观看者不需要）。无法端口转发的网络（CGNAT 等）无法使用
+- **观看者需要在 VRChat 设置中打开「Allow Untrusted URLs」**。请在 Friends+ 或 Invite 房间中使用（Public 房间无法播放）
+- **上行带宽 ＞ 码率 × 观看人数**，否则所有人都会卡住
+- OBS 推荐设置：H.264、CBR、关键帧间隔 1 秒、B 帧 0
+
+## 更多信息
+
+[详细说明](docs/DETAILS.zh-CN.md)：界面各项目、OBS 设置、自己也用同一 URL 观看的方法、中国的观看者、故障排除、构建方法
+
+## 许可证
+
+非商用可以自由使用、修改和分发。**禁止商用。分发修改版时必须公开源码。**（[LICENSE](LICENSE)，内置的 MediaMTX 为 [MIT](THIRD-PARTY-NOTICES.md)）

@@ -1,0 +1,32 @@
+# VRC Stream Server
+
+**日本語** | [English](README.en.md) | [中文（简体）](README.zh-CN.md) | [한국어](README.ko.md)
+
+自分の Windows PC から、OBS の配信を VRChat の友達に低遅延で届けるアプリ。
+
+## ダウンロード
+
+[Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases) から `VrcStreamServer.exe` を取って起動するだけ（インストール不要、Windows 10/11）。
+
+## 使い方
+
+1. 画面の **①** に出るサーバーとストリームキーを、OBS（設定 → 配信 → サービス「カスタム」）に貼る
+2. **「サーバー起動」** を押して、OBS で配信を開始する
+3. **③** の URL を、VRChat の動画プレイヤーに貼る
+
+画面上の 1 行が **「✔ 準備OK」** なら完了。**「⚠」** が出たら、その指示に従う。
+
+## 大事なこと
+
+- **ルーターでポート開放が必要**（配信する人だけ。見る人は不要）。ポート開放できない回線（CGNAT など）では使えない
+- **見る人は VRChat の設定で「Allow Untrusted URLs」を ON** にする。Friends+ や Invite のインスタンスで使う（Public では再生できない）
+- **上りの回線速度 ＞ ビットレート × 見る人数** にする。超えると全員止まる
+- OBS のおすすめ：H.264、CBR、キーフレーム 1 秒、B フレーム 0
+
+## もっと詳しく
+
+[詳しい説明](docs/DETAILS.md)：画面の各項目、OBS の設定、自分も同じ URL で見る方法、中国の視聴者、トラブル対処、ビルド方法
+
+## ライセンス
+
+非商用なら自由に使える・改造できる・配れる。**商用利用は禁止。改造版を配るときはソース公開が必須。**（[LICENSE](LICENSE)、同梱の MediaMTX は [MIT](THIRD-PARTY-NOTICES.md)）

@@ -1,0 +1,1212 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace VrcStreamServer
+{
+    public class MainForm : Form
+    {
+        // パス（設定とデータは %LOCALAPPDATA%\VrcStreamServer に置く。exe はどこに置いてもよい）
+        readonly string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+        static readonly string root = Environment.GetEnvironmentVariable("VRCSS_DATA_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VrcStreamServer");
+        string MtxDir => Path.Combine(root, "mediamtx");
+        string MtxExe => Path.Combine(MtxDir, "mediamtx.exe");
+        string ConfigPath => Path.Combine(MtxDir, "mediamtx.yml");
+        string SettingsPath => Path.Combine(root, "settings.json");
+
+        // 状態
+        Settings settings;
+        NetInfo net;
+        MapE mape;
+        Process server;
+        bool ready, stopping, fetching;
+        StatusSnapshot prevSnap;
+        DateTime prevTime;
+
+        // UI
+        Label lblState, lblProgress, lblInput, lblTotal, lblLine, lblFirewall, lblSpeed, lblUpnp, lblWarn, lblHealth;
+        Button btnStart, btnPort, btnPortList, btnNewKey, btnFolder, btnRules;
+        TextBox txtObsServer, txtObsKey, txtUrlWan, txtUrlLan, txtLog, txtPort;
+        ListView lvViewers;
+        ComboBox cboNet, cboLang;
+        Label lblAdvice;
+        CheckBox chkSelf;
+        Label lblSelf;
+        TabControl tabs;
+        TabPage tabHome, tabNet, tabMore;
+        System.Windows.Forms.Timer timer;
+
+        static readonly Color Ok = Color.FromArgb(0, 128, 60), Bad = Color.FromArgb(200, 40, 40), Warn = Color.FromArgb(190, 110, 0);
+
+        public MainForm()
+        {
+            // 古い版（exe と同じフォルダに設定があった）からの引き継ぎ
+            try
+            {
+                Directory.CreateDirectory(root);
+                string oldSettings = Path.Combine(exeDir, "settings.json");
+                if (!File.Exists(SettingsPath) && File.Exists(oldSettings)) File.Copy(oldSettings, SettingsPath);
+            }
+            catch { }
+            L.Set(Settings.PeekLang(SettingsPath));
+
+            Text = "VRC Stream Server " + Application.ProductVersion;
+            Font = new Font(L.FontName, 9.5f);
+            AutoScaleMode = AutoScaleMode.Font;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(800, 780);
+            MinimumSize = new Size(680, 560);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            BuildUi();
+            StartSpeedWatch();
+            timer = new System.Windows.Forms.Timer { Interval = 2000 };
+            timer.Tick += (s, e) => PollStatus();
+            Shown += async (s, e) => await PrepareAsync();
+            FormClosing += (s, e) => StopServer();
+        }
+
+        // ================================================================ UI 構築
+        // 上：状態・言語・起動ボタンと、ひとことの診断。下のタブ：ホーム（3 ステップと視聴者）／ネットワーク／詳細
+        void BuildUi()
+        {
+            // ---- 見出し
+            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(10, 8, 10, 0) };
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            lblState = new Label { Text = L.T("準備中"), AutoSize = true, Font = new Font(Font.FontFamily, 16f, FontStyle.Bold), Margin = new Padding(3, 6, 12, 3) };
+            lblProgress = new Label { Text = "", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.DimGray };
+            cboLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120, Anchor = AnchorStyles.Right, Margin = new Padding(3, 10, 10, 3) };
+            cboLang.Items.AddRange(L.Names);
+            cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Codes, L.Lang));
+            cboLang.SelectedIndexChanged += (s, e) => OnLanguageChanged();
+            btnStart = new Button { Text = L.T("サーバー起動"), AutoSize = true, Enabled = false, Padding = new Padding(18, 8, 18, 8), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold) };
+            btnStart.Click += async (s, e) => { if (server == null) await StartServerAsync(); else StopServer(); };
+            head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(cboLang, 2, 0); head.Controls.Add(btnStart, 3, 0);
+
+            lblHealth = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(16, 8, 10, 0), Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), Text = "" };
+
+            tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
+            tabHome = new TabPage(L.T("ホーム")) { AutoScroll = true, Padding = new Padding(8) };
+            tabNet = new TabPage(L.T("ネットワーク")) { AutoScroll = true, Padding = new Padding(8) };
+            tabMore = new TabPage(L.T("詳細")) { Padding = new Padding(8) };
+            tabs.TabPages.AddRange(new[] { tabHome, tabNet, tabMore });
+            if (int.TryParse(Environment.GetEnvironmentVariable("VRCSS_TAB"), out int startTab) && startTab >= 0 && startTab < 3) tabs.SelectedIndex = startTab;   // 開発用
+
+            Controls.Add(tabs);
+            Controls.Add(lblHealth);
+            Controls.Add(head);
+
+            // ---- ホーム
+            var home = Column(tabHome);
+            var gObs = Group(L.T("① OBS に貼り付ける（設定 → 配信 → サービス：カスタム）"), out var tObs);
+            txtObsServer = AddCopyRow(tObs, L.T("サーバー"));
+            txtObsKey = AddCopyRow(tObs, L.T("ストリームキー"));
+            AddNote(tObs, L.T("出力：NVENC（H.264 推奨）、CBR、キーフレーム 1 秒、B フレーム 0、音声 AAC 320kbps"));
+            home.Controls.Add(gObs);
+
+            var gGo = Group(L.T("② 上の「サーバー起動」を押して、OBS で配信を開始する"), out var tGo);
+            lblInput = AddValueRow(tGo, L.T("入力（OBS）"), "---");
+            home.Controls.Add(gGo);
+
+            var gUrl = Group(L.T("③ VRChat の動画プレイヤーにこの URL を貼る"), out var tUrl);
+            txtUrlWan = AddCopyRow(tUrl, "URL");
+            AddNote(tUrl, L.T("見る人は VRChat の設定で「Allow Untrusted URLs」を ON。Public インスタンスでは再生できません。"));
+            home.Controls.Add(gUrl);
+
+            var gStat = Group(L.T("見ている人"), out var tStat);
+            lvViewers = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, Height = 110, Dock = DockStyle.Fill };
+            lvViewers.Columns.Add(L.T("視聴者（接続元）"), 240);
+            lvViewers.Columns.Add(L.T("送信 Mbps"), 120, HorizontalAlignment.Right);
+            lvViewers.Columns.Add(L.T("状態"), 260);
+            tStat.Controls.Add(lvViewers, 0, tStat.RowCount); tStat.SetColumnSpan(lvViewers, 3); tStat.RowCount++;
+            lblTotal = AddValueRow(tStat, L.T("送信合計"), "---");
+            lblAdvice = AddValueRow(tStat, L.T("OBS の目安"), "---");
+            AddNote(tStat, L.T("上りの使用量 = ビットレート × 視聴人数（200Mbps × 5人 = 1Gbps）。回線の上り速度を超えると全員が止まります。"));
+            home.Controls.Add(gStat);
+
+            // ---- ネットワーク
+            var netCol = Column(tabNet);
+            var gNet = Group(L.T("ネットワーク"), out var tNet);
+            cboNet = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Enabled = false };
+            cboNet.SelectedIndexChanged += (s, e) => OnNetworkSelected();
+            AddControlRow(tNet, L.T("使うネットワーク"), cboNet);
+            lblLine = AddValueRow(tNet, L.T("回線"), "---");
+            var portPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+            txtPort = new TextBox { Text = "---", ReadOnly = true, Width = 70, BackColor = Color.White, Font = new Font("Consolas", 10f), Margin = new Padding(3, 4, 3, 3) };
+            var btnCopyPort = new Button { Text = L.T("コピー"), AutoSize = true, Margin = new Padding(3, 3, 12, 3) };
+            btnCopyPort.Click += (s, e) => { if (int.TryParse(txtPort.Text, out _)) { try { Clipboard.SetText(txtPort.Text); Flash(btnCopyPort); } catch { } } };
+            btnPort = new Button { Text = L.T("変更"), AutoSize = true, Enabled = false };
+            btnPortList = new Button { Text = L.T("使えるポート一覧"), AutoSize = true, Enabled = false };
+            btnPort.Click += (s, e) => ChangePort();
+            btnPortList.Click += (s, e) => ShowPortList();
+            portPanel.Controls.AddRange(new Control[] { txtPort, btnCopyPort, btnPort, btnPortList });
+            AddControlRow(tNet, L.T("ポート（TCP）"), portPanel);
+            lblFirewall = AddValueRow(tNet, L.T("ファイアウォール"), L.T("サーバー起動時に設定"));
+            lblUpnp = AddValueRow(tNet, L.T("ルーター（UPnP）"), L.T("サーバー起動時に設定"));
+            lblReach = AddValueRow(tNet, L.T("外からの接続"), L.T("サーバー起動中に外から接続があると、ここに表示します"));
+            lblSpeed = AddValueRow(tNet, L.T("回線の速度"), "---");
+            lblWarn = new Label { Text = "", AutoSize = true, ForeColor = Warn, MaximumSize = new Size(700, 0), Margin = new Padding(3, 6, 3, 3) };
+            tNet.Controls.Add(lblWarn, 0, tNet.RowCount); tNet.SetColumnSpan(lblWarn, 3); tNet.RowCount++;
+            netCol.Controls.Add(gNet);
+
+            var gSelf = Group(L.T("この PC から見る"), out var tSelf);
+            chkSelf = new CheckBox { Text = L.T("この PC でもインターネット越しの URL で見る（自動で設定）"), AutoSize = true, Margin = new Padding(3, 6, 3, 0) };
+            chkSelf.CheckedChanged += async (s, e) => await OnSelfToggledAsync();
+            tSelf.Controls.Add(chkSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(chkSelf, 3); tSelf.RowCount++;
+            lblSelf = new Label { Text = "", AutoSize = true, MaximumSize = new Size(700, 0), Margin = new Padding(22, 2, 3, 6) };
+            tSelf.Controls.Add(lblSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(lblSelf, 3); tSelf.RowCount++;
+            txtUrlLan = AddCopyRow(tSelf, L.T("同じ LAN 内"));
+            netCol.Controls.Add(gSelf);
+
+            // ---- 詳細
+            var more = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            more.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            more.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            more.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tabMore.Controls.Add(more);
+            var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
+            btnRules = new Button { Text = L.T("規則の管理"), AutoSize = true };
+            btnNewKey = new Button { Text = L.T("キーを作り直す（URL が変わる）"), AutoSize = true, Enabled = false };
+            btnFolder = new Button { Text = L.T("フォルダを開く"), AutoSize = true };
+            btnRules.Click += (s, e) => ManageRules();
+            btnNewKey.Click += (s, e) => NewKey();
+            btnFolder.Click += (s, e) => Process.Start("explorer.exe", root);
+            buttons.Controls.AddRange(new Control[] { btnRules, btnNewKey, btnFolder });
+            more.Controls.Add(buttons, 0, 0);
+            more.Controls.Add(new Label { Text = L.F("設定とデータの保存先：{0}", root), AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(3, 4, 3, 6) }, 0, 1);
+            txtLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9f), BackColor = Color.White };
+            more.Controls.Add(txtLog, 0, 2);
+        }
+
+        // タブの中身を上から順に積む入れ物
+        static TableLayoutPanel Column(TabPage page)
+        {
+            var col = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoScroll = true };
+            col.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            col.ControlAdded += (s, e) => { e.Control.Dock = DockStyle.Top; col.RowStyles.Add(new RowStyle(SizeType.AutoSize)); };
+            page.Controls.Add(col);
+            return col;
+        }
+
+        // 言語を切り替える（画面を作り直すため、アプリを再起動する）
+        void OnLanguageChanged()
+        {
+            string code = L.Codes[Math.Max(0, cboLang.SelectedIndex)];
+            if (code == L.Lang) return;
+            string prev = L.Lang;
+            L.Set(code);   // 確認の文は新しい言語で出す
+            if (MessageBox.Show(this, L.T("言語を切り替えるには、アプリを再起動します（サーバーも止まります）。再起動しますか？"), Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                L.Set(prev);
+                cboLang.SelectedIndex = Array.IndexOf(L.Codes, prev);
+                return;
+            }
+            if (settings != null) { settings.Lang = code; settings.Save(SettingsPath); }
+            else try
+            {
+                var s = Settings.LoadOrCreate(SettingsPath, out _); s.Lang = code; s.Save(SettingsPath);
+            }
+            catch { }
+            StopServer();
+            Application.Restart();
+            Environment.Exit(0);
+        }
+
+        // 上のひとこと：今どうなっているか、何をすればよいか
+        void UpdateHealth()
+        {
+            if (lblHealth == null) return;
+            string text; Color color;
+            if (!ready) { text = L.T("準備中"); color = Color.DimGray; }
+            else if (server == null) { text = L.T("「サーバー起動」を押してください"); color = Color.DimGray; }
+            else if (lblAdvice.ForeColor == Bad) { text = L.T("⚠ 取りこぼしている人がいます。OBS のビットレートを下げてください"); color = Bad; }
+            else if (lblFirewall.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ファイアウォールが設定されていません")); color = Bad; }
+            else if (lblUpnp.ForeColor == Bad || (lblUpnp.ForeColor == Warn && reachAt == null)) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ルーターのポート開放ができていない可能性があります")); color = Warn; }
+            else if (settings?.SelfGlobal == true && lblSelf.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("この PC から見る設定に問題があります")); color = Warn; }
+            else if (reachAt != null) { text = L.T("✔ 準備OK：URL を VRChat に貼れば見られます"); color = Ok; }
+            else { text = L.T("✔ 動いています（外から届くかは、外から接続が来ると確認できます）"); color = Ok; }
+            lblHealth.Text = text; lblHealth.ForeColor = color;
+        }
+
+        GroupBox Group(string title, out TableLayoutPanel t)
+        {
+            var g = new GroupBox { Text = title, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 8), Margin = new Padding(3, 6, 3, 3) };
+            t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3 };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            g.Controls.Add(t);
+            return g;
+        }
+
+        TextBox AddCopyRow(TableLayoutPanel t, string label)
+        {
+            var tb = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, BackColor = Color.White, Font = new Font("Consolas", 10f) };
+            var b = new Button { Text = L.T("コピー"), AutoSize = true };
+            b.Click += (s, e) =>
+            {
+                if (string.IsNullOrEmpty(tb.Text)) return;
+                try { Clipboard.SetText(tb.Text); Flash(b); } catch { }
+            };
+            t.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 7, 3, 3) }, 0, t.RowCount);
+            t.Controls.Add(tb, 1, t.RowCount);
+            t.Controls.Add(b, 2, t.RowCount);
+            t.RowCount++;
+            return tb;
+        }
+
+        Label AddValueRow(TableLayoutPanel t, string label, string value)
+        {
+            var v = new Label { Text = value, AutoSize = true, Margin = new Padding(3, 6, 3, 3), MaximumSize = new Size(560, 0) };
+            AddControlRow(t, label, v);
+            return v;
+        }
+
+        void AddControlRow(TableLayoutPanel t, string label, Control c)
+        {
+            t.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 6, 3, 3) }, 0, t.RowCount);
+            t.Controls.Add(c, 1, t.RowCount);
+            t.SetColumnSpan(c, 2);
+            t.RowCount++;
+        }
+
+        void AddNote(TableLayoutPanel t, string text)
+        {
+            var l = new Label { Text = text, AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(700, 0), Margin = new Padding(3, 4, 3, 2) };
+            t.Controls.Add(l, 0, t.RowCount); t.SetColumnSpan(l, 3); t.RowCount++;
+        }
+
+        async void Flash(Button b)
+        {
+            var old = b.Text; b.Text = L.T("コピー済み"); b.Enabled = false;
+            await Task.Delay(1000);
+            b.Text = old; b.Enabled = true;
+        }
+
+        void UI(Action a) { if (IsDisposed) return; if (InvokeRequired) BeginInvoke(a); else a(); }
+        void Progress(string s) => UI(() => lblProgress.Text = s);
+
+        void Log(string line)
+        {
+            if (settings != null && !string.IsNullOrEmpty(settings.PublishPass)) line = line.Replace(settings.PublishPass, "********");
+            UI(() =>
+            {
+                if (txtLog.TextLength > 200_000) txtLog.Text = txtLog.Text.Substring(100_000);
+                txtLog.AppendText(line + Environment.NewLine);
+            });
+        }
+
+        static T RunSta<T>(Func<T> f)
+        {
+            T result = default; Exception ex = null;
+            var th = new Thread(() => { try { result = f(); } catch (Exception e) { ex = e; } });
+            th.SetApartmentState(ApartmentState.STA);
+            th.Start(); th.Join();
+            if (ex != null) throw ex;
+            return result;
+        }
+
+        // ================================================================ 準備（起動時）
+        async Task PrepareAsync()
+        {
+            SetState(L.T("準備中"), Color.DimGray);
+            try
+            {
+                await Task.Run(() =>
+                {
+                    Progress(L.T("設定を読み込み中..."));
+                    settings = Settings.LoadOrCreate(SettingsPath, out bool created);
+                    if (created) Log(L.T("新しいキーとパスワードを生成しました"));
+
+                    Progress(L.T("ネットワークを確認中..."));
+                    net = NetInfo.Detect(settings.Adapter);
+                    mape = MapE.Detect(net.Ipv6);
+                    if (mape != null && !mape.Contains(settings.RtspPort))
+                    {
+                        int old = settings.RtspPort;
+                        settings.RtspPort = mape.PickPort();
+                        Log(L.F("ポート {0} は {1} で使えない範囲のため {2} に変更しました", old, mape.Name, settings.RtspPort));
+                    }
+                    settings.Save(SettingsPath);
+
+                    if (!File.Exists(MtxExe) && !MediaMtx.ExtractBundled(MtxDir, Progress)) MediaMtx.Download(MtxDir, Progress);
+                    MediaMtx.WriteConfig(ConfigPath, settings);
+
+                    Progress(L.T("グローバル IP を確認中..."));
+                    net.DetectGlobalIp();
+                    net.DetectDoubleNat();
+                });
+                ready = true;
+                PopulateNetworks();
+                lastNetSignature = NetSignature();
+                NetworkChange.NetworkAddressChanged += OnSystemNetworkChanged;
+                FormClosed += (s2, e2) => NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+                RefreshInfo();
+                SetState(L.T("停止中"), Color.DimGray);
+                Progress("");
+                btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = true;
+                btnPortList.Enabled = mape != null;
+                _ = RefreshRuleCountAsync();
+                await CheckFirewallAsync(false);
+                StartCategoryWatch();
+                selfInit = true; chkSelf.Checked = settings.SelfGlobal; selfInit = false;
+                await EnsureSelfAccessAsync(false);
+                StartGlobalIpWatch();
+            }
+            catch (Exception ex)
+            {
+                SetState(L.T("エラー"), Bad);
+                Progress(ex.Message);
+                Log(L.T("準備に失敗: ") + ex);
+                MessageBox.Show(this, L.T("準備に失敗しました。\n\n") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        void RefreshInfo()
+        {
+            if (settings == null) return;
+            string path = "live/" + settings.StreamKey;
+            txtObsServer.Text = "rtmp://127.0.0.1/live";
+            txtObsKey.Text = $"{settings.StreamKey}?user=obs&pass={settings.PublishPass}";
+            txtUrlWan.Text = net?.GlobalIp != null ? $"rtspt://{net.GlobalIp}:{settings.RtspPort}/{path}" : L.T("（グローバル IP を取得できませんでした）");
+            txtUrlLan.Text = net?.LanIp != null ? $"rtspt://{net.LanIp}:{settings.RtspPort}/{path}" : "";
+
+            lblLine.Text = mape != null
+                ? L.F("{0}（MAP-E：IPv4 を共有。使えるポートは {1} 区間）", mape.Name, mape.Ranges.Count) + (mape.Verified ? "" : L.T("　※ポート計算は未検証"))
+                : L.T("MAP-E ではない、または判別できない（通常はどのポートも使えます）");
+            txtPort.Text = settings.RtspPort.ToString();
+            txtPort.ForeColor = (mape != null && !mape.Contains(settings.RtspPort)) ? Bad : SystemColors.ControlText;
+
+            var warns = new List<string>();
+            if (net?.Fallback == true)
+                warns.Add(L.F("選んだネットワーク（{0}）が見つからないため、{1} を使っています。", settings.Adapter, net.AdapterName ?? L.T("なし")));
+            if (net?.LanIp == null)
+                warns.Add(L.T("インターネットにつながっているネットワークが見つかりません。"));
+            if (mape != null && !mape.Contains(settings.RtspPort))
+                warns.Add(L.F("ポート {0} は使えない範囲です。外からつながりません。", settings.RtspPort));
+            if (net?.OuterRouter != null)
+                warns.Add(L.F("ルーターが 2 段になっている可能性があります（この PC → {0} → {1}）。", net.Gateway, net.OuterRouter) +
+                          L.F("外側のルーター（{0}）でも TCP {1} を、内側のルーターの WAN 側 IP へ転送する設定が必要です。", net.OuterRouter, settings.RtspPort) +
+                          L.T("内側のルーターがポート開放（UPnP）に対応していない場合は、PC を外側のルーターに直接つないでください。"));
+            if (unusedRules > 0)
+                warns.Add(L.F("使っていない規則が {0} 件あります。「規則の管理」から削除できます。", unusedRules));
+            lblWarn.Text = string.Join(Environment.NewLine + Environment.NewLine, warns);
+        }
+
+        void SetState(string text, Color color) => UI(() => { lblState.Text = text; lblState.ForeColor = color; });
+
+        // ================================================================ 使うネットワーク
+        bool populating;
+        string lastNetSignature = "";
+        System.Windows.Forms.Timer netDebounce;
+
+        static string NetSignature() =>
+            string.Join("|", NetInfo.Candidates().Select(c => $"{c.Name}={c.Ip}/{c.Gateway}/{c.IsDefault}"));
+
+        void PopulateNetworks()
+        {
+            populating = true;
+            try
+            {
+                var cands = NetInfo.Candidates();
+                cboNet.Items.Clear();
+                var auto = cands.FirstOrDefault(c => c.IsDefault);
+                cboNet.Items.Add(new NetItem { Name = "", Text = L.T("自動（既定の経路") + (auto != null ? L.F("：{0} {1}", auto.Name, auto.Ip) : "") + L.T("）") });
+                foreach (var c in cands) cboNet.Items.Add(new NetItem { Name = c.Name, Text = c.Label });
+                if (!string.IsNullOrEmpty(settings.Adapter) && !cands.Any(c => c.Name == settings.Adapter))
+                    cboNet.Items.Add(new NetItem { Name = settings.Adapter, Text = L.F("{0}（今はつながっていない）", settings.Adapter) });
+                cboNet.SelectedIndex = Math.Max(0, cboNet.Items.Cast<NetItem>().ToList().FindIndex(i => i.Name == (settings.Adapter ?? "")));
+                cboNet.Enabled = true;
+            }
+            finally { populating = false; }
+        }
+
+        class NetItem { public string Name, Text; public override string ToString() => Text; }
+        class SelfAddr { public string Ip; }
+
+        async void OnNetworkSelected()
+        {
+            if (populating || !ready) return;
+            var item = cboNet.SelectedItem as NetItem;
+            if (item == null || item.Name == (settings.Adapter ?? "")) return;
+            settings.Adapter = item.Name;
+            settings.Save(SettingsPath);
+            await ApplyNetworkChangeAsync(L.T("使うネットワークを変更"));
+        }
+
+        void OnSystemNetworkChanged(object sender, EventArgs e)
+        {
+            UI(() =>
+            {
+                if (netDebounce == null)
+                {
+                    netDebounce = new System.Windows.Forms.Timer { Interval = 3000 };
+                    netDebounce.Tick += async (s, e2) =>
+                    {
+                        netDebounce.Stop();
+                        string sig = await Task.Run(() => NetSignature());
+                        if (sig == lastNetSignature) return;
+                        lastNetSignature = sig;
+                        await ApplyNetworkChangeAsync(L.T("ネットワークの接続が変わりました"));
+                    };
+                }
+                netDebounce.Stop(); netDebounce.Start();   // 連続した変化は最後の 1 回にまとめる
+            });
+        }
+
+        // 選ばれたネットワークで、LAN の URL・回線・ルーター（UPnP）を作り直す
+        async Task ApplyNetworkChangeAsync(string reason)
+        {
+            if (!ready) return;
+            var old = net;
+            var fresh = await Task.Run(() =>
+            {
+                var n = NetInfo.Detect(settings.Adapter);
+                n.DetectGlobalIp();
+                if (n.GlobalIp == null) n.GlobalIp = old?.GlobalIp;
+                n.DetectDoubleNat();
+                return n;
+            });
+            net = fresh;
+            mape = MapE.Detect(net.Ipv6) ?? mape;
+            btnPortList.Enabled = mape != null;
+            lastNetSignature = await Task.Run(() => NetSignature());
+            PopulateNetworks();
+            RefreshInfo();
+            Log(L.F("{0}：{1}（{2}）", reason, net.AdapterName ?? L.T("なし"), net.LanIp ?? "-") + (net.Fallback ? L.T("　※選んだネットワークがないため自動で選択") : ""));
+
+            // 経路が変わったら、外から届くかは確認し直し。ルーター（UPnP）は新しいネットワークに合わせて自動で登録し直す
+            // （以前のネットワーク向けの登録は消さない。「規則の管理」で未使用として見える）
+            if (old?.LanIp != net.LanIp || old?.AdapterName != net.AdapterName) ResetReach();
+            if (server != null) await ApplyUpnpAsync();
+            else { upnpMode = UpnpMode.NotYet; UpdateReachLabels(); }
+            await CheckFirewallAsync(false);
+            await RefreshRuleCountAsync();
+        }
+
+        // ================================================================ 外から届くか（実際に届いた接続で判定）
+        enum UpnpMode { NotYet, Mapped, Manual, Failed }
+        UpnpMode upnpMode = UpnpMode.NotYet;
+        string upnpDetail = "";
+        DateTime? reachAt;
+        string reachFrom;
+        Label lblReach;
+        static readonly System.Text.RegularExpressions.Regex ConnOpened =
+            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[conn \[?([0-9a-fA-F\.:]+?)\]?:(\d+)\] opened");
+
+        void ResetReach() { reachAt = null; reachFrom = null; }
+
+        // MediaMTX のログから、外（プライベートでない IP）からの接続を拾う
+        void CheckReach(string line)
+        {
+            var m = ConnOpened.Match(line);
+            if (!m.Success || !System.Net.IPAddress.TryParse(m.Groups[1].Value, out var ip)) return;
+            if (System.Net.IPAddress.IsLoopback(ip) || NetInfo.IsPrivate(ip)) return;
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && ip.ToString() == net?.GlobalIp) return;
+            UI(() => { reachAt = DateTime.Now; reachFrom = ip.ToString(); UpdateReachLabels(); });
+        }
+
+        void UpdateReachLabels()
+        {
+            if (lblReach == null || settings == null) return;
+            int port = settings.RtspPort; string lan = net?.LanIp;
+            if (reachAt != null) { lblReach.Text = L.F("届いている（{0:HH:mm:ss} に {1} から接続あり）", reachAt, reachFrom); lblReach.ForeColor = Ok; }
+            else if (server == null) { lblReach.Text = L.T("サーバー起動中に外から接続があると、ここに表示します"); lblReach.ForeColor = SystemColors.ControlText; }
+            else { lblReach.Text = L.T("まだ確認できていない（外から接続があると表示します。ポートチェックのサイトでも確認できます）"); lblReach.ForeColor = Warn; }
+
+            switch (upnpMode)
+            {
+                case UpnpMode.NotYet:
+                    lblUpnp.Text = L.T("サーバー起動時に設定"); lblUpnp.ForeColor = SystemColors.ControlText; break;
+                case UpnpMode.Mapped:
+                    lblUpnp.Text = L.T("成功（") + upnpDetail + L.T("）"); lblUpnp.ForeColor = Ok; break;
+                case UpnpMode.Manual:
+                    if (reachAt != null) { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターでの開放は済んでいます", net?.AdapterName); lblUpnp.ForeColor = Ok; }
+                    else { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターで TCP {1} → {2}:{3} を開放してください", net?.AdapterName, port, lan, port); lblUpnp.ForeColor = Warn; }
+                    break;
+                case UpnpMode.Failed:
+                    if (reachAt != null) { lblUpnp.Text = L.F("失敗（{0}）。ただし外から届いているので問題ありません", upnpDetail); lblUpnp.ForeColor = Ok; }
+                    else { lblUpnp.Text = L.F("失敗（{0}）。ルーターで TCP {1} → {2}:{3} を手動で開放してください", upnpDetail, port, lan, port); lblUpnp.ForeColor = Bad; }
+                    break;
+            }
+        }
+
+        // ルーターへのポート開放（UPnP）。既定の経路でないネットワークでは使わない（どのルーターに登録されるか保証できないため）
+        async Task ApplyUpnpAsync()
+        {
+            int port = settings.RtspPort;
+            string lan = net?.LanIp;
+            Progress(L.T("ルーターのポート開放（UPnP）を設定中..."));
+            try
+            {
+                if (lan == null) throw new Exception(L.T("LAN IP が分かりません"));
+                if (!net.IsDefault) { upnpMode = UpnpMode.Manual; return; }
+                upnpDetail = await Task.Run(() => RunSta(() => Upnp.Map(port, lan)));
+                upnpMode = UpnpMode.Mapped;
+                Log(L.T("ルーター（UPnP）：") + upnpDetail);
+            }
+            catch (Exception ex)
+            {
+                upnpMode = UpnpMode.Failed; upnpDetail = ex.Message;
+            }
+            finally { UpdateReachLabels(); Progress(""); }
+        }
+
+        // ================================================================ 回線の速度（リンク速度と、今の送受信量）
+        System.Windows.Forms.Timer speedTimer;
+        Dictionary<string, (double Sent, double Received)> prevBytes = new Dictionary<string, (double, double)>();
+        DateTime prevBytesAt;
+        Dictionary<string, double[]> wifiRates = new Dictionary<string, double[]>();
+        int speedTick;
+        bool speedBusy;
+
+        void StartSpeedWatch()
+        {
+            speedTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            speedTimer.Tick += async (s, e) =>
+            {
+                if (speedBusy) return;
+                speedBusy = true;
+                try
+                {
+                    bool refreshWifi = speedTick++ % 5 == 0;   // Wi-Fi のリンク速度は 10 秒ごと
+                    var (ads, wr) = await Task.Run(() => (LinkSpeed.Adapters(), refreshWifi ? LinkSpeed.WifiRates() : null));
+                    if (wr != null) wifiRates = wr;
+                    var now = DateTime.UtcNow;
+                    double sec = prevBytesAt == default ? 0 : (now - prevBytesAt).TotalSeconds;
+                    var lines = new List<string>();
+                    foreach (var a in ads)
+                    {
+                        string link = a.Wireless && wifiRates.TryGetValue(a.Name, out var r)
+                            ? L.F("リンク 送信 {0:0} / 受信 {1:0} Mbps", r[1], r[0])
+                            : L.F("リンク {0:0} Mbps", a.LinkMbps);
+                        string now2 = "";
+                        if (sec > 0 && prevBytes.TryGetValue(a.Name, out var pb) && a.Sent >= pb.Sent && a.Received >= pb.Received)
+                            now2 = L.F("　今の通信 送信 {0:0.0} / 受信 {1:0.0} Mbps", (a.Sent - pb.Sent) * 8 / sec / 1e6, (a.Received - pb.Received) * 8 / sec / 1e6);
+                        bool used = a.Name == net?.AdapterName;
+                        lines.Add(L.F("{0}{1}：{2}{3}", (used ? "▶ " : "　 "), a.Name, link, now2));
+                    }
+                    prevBytes = ads.ToDictionary(a => a.Name, a => (a.Sent, a.Received));
+                    prevBytesAt = now;
+                    lblSpeed.Text = lines.Count > 0 ? string.Join(Environment.NewLine, lines) : L.T("つながっているネットワークがありません");
+                }
+                catch { }
+                finally { speedBusy = false; UpdateHealth(); }
+            };
+            speedTimer.Start();
+        }
+
+        // ================================================================ 視聴者ごとの取りこぼし（MediaMTX のログから判定）
+        readonly Dictionary<string, double> rateAvg = new Dictionary<string, double>();
+        readonly Dictionary<string, string> sessionAddr = new Dictionary<string, string>();          // セッション ID → 接続元
+        readonly Dictionary<string, List<(DateTime At, int Frames)>> drops = new Dictionary<string, List<(DateTime, int)>>();
+        readonly object dropLock = new object();
+        static readonly System.Text.RegularExpressions.Regex SessCreated =
+            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[session (\w+)\] created by (\S+)$");
+        static readonly System.Text.RegularExpressions.Regex SessSlow =
+            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[session (\w+)\] reader is too slow, discarding (\d+) frames");
+        static readonly System.Text.RegularExpressions.Regex SessGone =
+            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[session (\w+)\] destroyed");
+
+        void CheckDrops(string line)
+        {
+            lock (dropLock)
+            {
+                var m = SessCreated.Match(line);
+                if (m.Success) { sessionAddr[m.Groups[1].Value] = m.Groups[2].Value; return; }
+                m = SessSlow.Match(line);
+                if (m.Success && sessionAddr.TryGetValue(m.Groups[1].Value, out var addr))
+                {
+                    if (!drops.TryGetValue(addr, out var list)) drops[addr] = list = new List<(DateTime, int)>();
+                    list.Add((DateTime.UtcNow, int.Parse(m.Groups[2].Value)));
+                    return;
+                }
+                m = SessGone.Match(line);
+                if (m.Success && sessionAddr.TryGetValue(m.Groups[1].Value, out var gone))
+                {
+                    sessionAddr.Remove(m.Groups[1].Value);
+                    drops.Remove(gone);
+                }
+            }
+        }
+
+        // 直近 6 秒の取りこぼし（フレーム/秒）
+        double DropRate(string addr)
+        {
+            lock (dropLock)
+            {
+                if (!drops.TryGetValue(addr, out var list)) return 0;
+                var since = DateTime.UtcNow.AddSeconds(-6);
+                list.RemoveAll(x => x.At < since);
+                return list.Sum(x => x.Frames) / 6.0;
+            }
+        }
+
+        // 接続元がこの PC 自身か（グローバル IP の住所経由、LAN の IP、ループバック）
+        bool IsSelfAddr(string addr)
+        {
+            int c = addr.LastIndexOf(':');
+            string ip = (c > 0 ? addr.Substring(0, c) : addr).Trim('[', ']');
+            if (ip == "127.0.0.1" || ip == "::1" || ip == net?.GlobalIp || ip == net?.LanIp) return true;
+            try
+            {
+                return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(u => u.Address.ToString() == ip);
+            }
+            catch { return false; }
+        }
+
+        // ================================================================ この PC からもグローバル IP の URL で見る
+        bool selfInit, selfBusy;
+        System.Windows.Forms.Timer globalIpTimer;
+
+        async Task OnSelfToggledAsync()
+        {
+            if (selfInit || settings == null) return;
+            settings.SelfGlobal = chkSelf.Checked;
+            settings.Save(SettingsPath);
+            if (settings.SelfGlobal) await EnsureSelfAccessAsync(true);
+            else
+            {
+                var lb = await Task.Run(() => SelfAccess.Find());
+                if (lb != null && lb.Addresses.Count > 0)
+                {
+                    lblSelf.Text = L.T("仮想アダプターの住所を外しています（UAC が出たら「はい」）...");
+                    string err = null;
+                    bool ok = await Task.Run(() => SelfAccess.ApplyElevated(null, out err));
+                    Log(ok ? L.T("この PC 用の住所を外しました") : L.T("この PC 用の住所を外せませんでした：") + err);
+                }
+                await EnsureSelfAccessAsync(false);
+            }
+        }
+
+        // 仮想アダプターに今のグローバル IP が付いているかを確かめ、allowUac なら足りない分を設定する
+        async Task EnsureSelfAccessAsync(bool allowUac)
+        {
+            if (selfBusy || settings == null) return;
+            selfBusy = true;
+            try
+            {
+                var lb = await Task.Run(() => SelfAccess.Find());
+                string g = net?.GlobalIp;
+                if (!settings.SelfGlobal)
+                {
+                    lblSelf.Text = L.T("オフ：この PC では「同じ LAN 内」の URL を使ってください");
+                    lblSelf.ForeColor = SystemColors.ControlText; return;
+                }
+                if (lb == null)
+                {
+                    lblSelf.Text = L.T("仮想アダプターがないため使えません。追加方法：Windows キー + R →「hdwwiz」→ 手動で選択 → ネットワーク アダプター → Microsoft →「Microsoft KM-TEST Loopback Adapter」。追加したらアプリを起動し直してください");
+                    lblSelf.ForeColor = Warn; return;
+                }
+                if (g == null) { lblSelf.Text = L.T("グローバル IP が分からないため、まだ設定できません"); lblSelf.ForeColor = Warn; return; }
+                bool set = lb.Addresses.Count == 1 && lb.Addresses[0] == g;
+                if (!set && allowUac)
+                {
+                    lblSelf.Text = L.F("仮想アダプター（{0}）に {1} を設定しています（UAC が出たら「はい」）...", lb.Name, g);
+                    lblSelf.ForeColor = SystemColors.ControlText;
+                    string err = null;
+                    set = await Task.Run(() => SelfAccess.ApplyElevated(g, out err));
+                    Log(set ? L.F("この PC 用の住所：{0} に {1} を設定しました", lb.Name, g) : L.T("この PC 用の住所を設定できませんでした：") + err);
+                    if (!set) { lblSelf.Text = L.T("設定できませんでした（") + err + L.T("）"); lblSelf.ForeColor = Bad; return; }
+                }
+                if (!set) { lblSelf.Text = L.F("未設定：サーバー起動時に、仮想アダプター（{0}）に {1} を設定します（UAC が出ます）", lb.Name, g); lblSelf.ForeColor = SystemColors.ControlText; return; }
+                if (server != null)
+                {
+                    int port = settings.RtspPort;
+                    // 住所を付けた直後は数秒使えないことがあるので、何回か試す
+                    bool ok = false;
+                    for (int i = 0; i < 5 && !ok; i++)
+                    {
+                        if (i > 0) { lblSelf.Text = L.F("この PC からの接続を確認中...（{0}/5）", i + 1); await Task.Delay(1500); }
+                        ok = await Task.Run(() => SelfAccess.CanConnect(g, port));
+                    }
+                    lblSelf.Text = ok ? L.T("有効：この PC からもインターネット越しの URL で見られます（接続を確認済み）")
+                                      : L.F("設定済みですが、この PC から {0}:{1} につながりません。ログを確認してください", g, port);
+                    lblSelf.ForeColor = ok ? Ok : Bad;
+                }
+                else { lblSelf.Text = L.F("設定済み（{0} に {1}）。サーバー起動後に接続を確認します", lb.Name, g); lblSelf.ForeColor = Ok; }
+            }
+            finally { selfBusy = false; }
+        }
+
+        // グローバル IP が変わっていないか、5 分ごとに確認する。変わったら URL とこの PC 用の住所を更新する
+        void StartGlobalIpWatch()
+        {
+            globalIpTimer = new System.Windows.Forms.Timer { Interval = 5 * 60 * 1000 };
+            globalIpTimer.Tick += async (s, e) =>
+            {
+                if (net == null) return;
+                var probe = new NetInfo();
+                await Task.Run(() => probe.DetectGlobalIp());
+                if (probe.GlobalIp == null || probe.GlobalIp == net.GlobalIp) return;
+                Log(L.F("グローバル IP が変わりました：{0} → {1}（URL が変わります）", net.GlobalIp, probe.GlobalIp));
+                net.GlobalIp = probe.GlobalIp;
+                ResetReach();
+                RefreshInfo();
+                UpdateReachLabels();
+                await EnsureSelfAccessAsync(true);
+            };
+            globalIpTimer.Start();
+        }
+
+        // ================================================================ ファイアウォール（ネットワークの種類も確認）
+        string netCategory;
+        bool fwChecking;
+        System.Windows.Forms.Timer categoryTimer;
+
+        // 使っているネットワークの種類（パブリック／プライベート）で、受信 TCP ポートが許可されているかを確かめて表示する。
+        // fix = true なら、足りないときに UAC で規則を追加する（サーバー起動時）
+        async Task CheckFirewallAsync(bool fix)
+        {
+            if (fwChecking || settings == null) return;
+            fwChecking = true;
+            int port = settings.RtspPort;
+            string adapter = net?.AdapterName;
+            try
+            {
+                if (fix) Progress(L.T("ファイアウォールを確認中..."));
+                var (rules, cat) = await Task.Run(() => (Firewall.List(), Firewall.Category(adapter)));
+                netCategory = cat;
+                string where = L.F("このネットワーク（{0}）：{1}", adapter, Firewall.CategoryJa(cat));
+                bool ok = Firewall.HasRule(port, rules, cat);
+                if (!ok && fix)
+                {
+                    if (Firewall.SavedButInactive(port, rules) && rules.Any(r => r.Matches(port) && r.Covers(cat)))
+                        throw new Exception(L.T("規則は保存されていますが、Windows に適用されていません。PC を再起動してください"));
+                    Progress(L.T("ファイアウォール規則を追加します（UAC が出たら「はい」）"));
+                    string err = null;
+                    ok = await Task.Run(() => Firewall.ApplyElevated(null, port, out err));   // すべてのネットワークで有効な規則を作る
+                    if (!ok) throw new Exception(err);
+                    netCategory = cat;
+                }
+                if (ok) { lblFirewall.Text = L.F("設定済み（受信 TCP {0}、すべてのネットワーク）　{1}", port, where); lblFirewall.ForeColor = Ok; }
+                else
+                {
+                    bool otherOnly = rules.Any(r => r.Matches(port) && r.Active);
+                    lblFirewall.Text = (otherOnly
+                        ? L.F("TCP {0} の許可規則はありますが、{1} ネットワークでは無効です。", port, Firewall.CategoryJa(cat))
+                        : L.F("TCP {0} が許可されていません。", port)) +
+                        (server != null ? L.T("「サーバー停止」→「サーバー起動」で追加します") : L.T("サーバー起動時に追加します")) + $"　{where}";
+                    lblFirewall.ForeColor = Bad;
+                }
+            }
+            catch (Exception ex)
+            {
+                lblFirewall.Text = L.T("未設定（") + ex.Message + L.T("）。外からつながりません"); lblFirewall.ForeColor = Bad;
+            }
+            finally { fwChecking = false; if (fix) Progress(""); }
+        }
+
+        // ネットワークの種類（パブリック／プライベート）が変わっていないか、15 秒ごとに見る
+        void StartCategoryWatch()
+        {
+            categoryTimer = new System.Windows.Forms.Timer { Interval = 15000 };
+            int tick = 0;
+            categoryTimer.Tick += async (s, e) =>
+            {
+                // 1 分ごとに「この PC から見られるか」を確かめ直す（一時的な失敗から自動で戻すため）
+                if (++tick % 4 == 0 && server != null && settings?.SelfGlobal == true) await EnsureSelfAccessAsync(false);
+                if (fwChecking || net?.AdapterName == null) return;
+                string adapter = net.AdapterName;
+                string cat = await Task.Run(() => Firewall.Category(adapter));
+                if (cat == netCategory) return;
+                if (netCategory != null) Log(L.F("ネットワークの種類が変わりました：{0} {1} → {2}", adapter, Firewall.CategoryJa(netCategory), Firewall.CategoryJa(cat)));
+                await CheckFirewallAsync(false);
+            };
+            categoryTimer.Start();
+        }
+
+        // ================================================================ サーバー起動・停止
+        async Task StartServerAsync()
+        {
+            if (!ready) return;
+            btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = false;
+            SetState(L.T("起動中"), Color.DimGray);
+            int port = settings.RtspPort;
+            string lan = net?.LanIp;
+            // ファイアウォール
+            await CheckFirewallAsync(true);
+            await EnsureSelfAccessAsync(true);
+
+            // UPnP
+            await ApplyUpnpAsync();
+
+            // MediaMTX
+            Progress(L.T("MediaMTX を起動中..."));
+            try
+            {
+                await Task.Run(() =>
+                {
+                    MediaMtx.KillOrphans(MtxExe);
+                    MediaMtx.WriteConfig(ConfigPath, settings);
+                    foreach (var p in new[] { port, 1935, 9997 })
+                        if (MediaMtx.PortInUse(p)) throw new Exception(L.F("ポート {0} を別のアプリが使っています", p));
+                });
+                var psi = new ProcessStartInfo(MtxExe, "mediamtx.yml")
+                {
+                    WorkingDirectory = MtxDir, UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+                };
+                var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                proc.OutputDataReceived += (s, e) => { if (e.Data != null) { Log(e.Data); CheckReach(e.Data); CheckDrops(e.Data); } };
+                proc.ErrorDataReceived += (s, e) => { if (e.Data != null) Log(e.Data); };
+                proc.Exited += (s, e) => UI(() => OnServerExited(proc));
+                stopping = false;
+                proc.Start();
+                proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                server = proc;
+                UpdateReachLabels();
+                _ = Task.Delay(1500).ContinueWith(_t => UI(async () => await EnsureSelfAccessAsync(false)));
+                prevSnap = null;
+                timer.Start();
+                SetState(L.T("配信待ち"), Warn);
+                btnStart.Text = L.T("サーバー停止");
+                btnPort.Enabled = btnNewKey.Enabled = true;
+                Progress(L.T("OBS で配信を開始してください"));
+                _ = RefreshRuleCountAsync();
+            }
+            catch (Exception ex)
+            {
+                SetState(L.T("停止中"), Bad);
+                Progress(L.T("起動に失敗: ") + ex.Message);
+                Log(L.T("起動に失敗: ") + ex.Message);
+                btnPort.Enabled = btnNewKey.Enabled = true;
+            }
+            btnStart.Enabled = true;
+        }
+
+        void StopServer()
+        {
+            var p = server;
+            if (p == null) return;
+            stopping = true;
+            try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
+        }
+
+        void OnServerExited(Process p)
+        {
+            if (p != server) return;
+            server = null;
+            timer.Stop();
+            btnStart.Text = L.T("サーバー起動");
+            btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = true;
+            lvViewers.Items.Clear();
+            lblInput.Text = lblTotal.Text = "---";
+            UpdateReachLabels();
+            if (stopping) { SetState(L.T("停止中"), Color.DimGray); Progress(""); }
+            else
+            {
+                SetState(L.T("停止（異常終了）"), Bad);
+                Progress(L.T("MediaMTX が終了しました。ログを確認してください"));
+                tabs.SelectedTab = tabMore;
+            }
+        }
+
+        async Task RestartIfRunningAsync()
+        {
+            if (server == null) return;
+            var p = server;
+            StopServer();
+            await Task.Run(() => { try { p.WaitForExit(5000); } catch { } });
+            await StartServerAsync();
+        }
+
+        // ================================================================ 状態表示
+        void PollStatus()
+        {
+            if (fetching || server == null) return;
+            fetching = true;
+            Task.Run(() =>
+            {
+                try { var s = Api.Fetch(); UI(() => ShowStatus(s)); }
+                catch { }
+                finally { fetching = false; }
+            });
+        }
+
+        void ShowStatus(StatusSnapshot s)
+        {
+            var now = DateTime.UtcNow;
+            double sec = prevSnap != null ? (now - prevTime).TotalSeconds : 0;
+            double? Mbps(double cur, double? prev) => (prev == null || sec <= 0 || cur < prev) ? (double?)null : (cur - prev.Value) * 8 / sec / 1e6;
+            string Fmt(double? v) => v == null ? "---" : $"{v:0.0}";
+
+            double? inMbps = Mbps(s.InboundBytes, prevSnap?.InboundBytes);
+            lblInput.Text = s.Online ? L.F("配信中　{0} Mbps　[{1}]", Fmt(inMbps), s.Codecs) : L.T("OBS からの配信なし");
+            lblInput.ForeColor = s.Online ? Ok : SystemColors.ControlText;
+            if (server != null)
+            {
+                SetState(s.Online ? (s.Viewers.Count > 0 ? L.F("配信中（{0} 人）", s.Viewers.Count) : L.T("配信中")) : L.T("配信待ち"), s.Online ? Ok : Warn);
+                lblProgress.Text = s.Online ? "" : L.T("OBS で配信を開始してください");
+            }
+
+            var prevOut = prevSnap?.Viewers.ToDictionary(v => v.Id, v => v.OutBytes) ?? new Dictionary<string, double>();
+            double total = 0;
+            double? limitMbps = null; string limitWho = null;
+            lvViewers.BeginUpdate();
+            lvViewers.Items.Clear();
+            foreach (var v in s.Viewers)
+            {
+                double? m = Mbps(v.OutBytes, prevOut.TryGetValue(v.Id, out var po) ? po : (double?)null);
+                if (m != null)
+                {
+                    total += m.Value;
+                    rateAvg[v.Id] = rateAvg.TryGetValue(v.Id, out var ra) ? ra * 0.7 + m.Value * 0.3 : m.Value;   // ならした速度
+                }
+                bool self = IsSelfAddr(v.Addr);
+                double fps = DropRate(v.Addr);
+                string state = fps > 0 ? L.F("取りこぼし中（約 {0:0} フレーム/秒）", fps) : L.T("正常");
+                var it = new ListViewItem(new[] { self ? L.F("この PC（自分） {0}", v.Addr) : v.Addr, Fmt(m), state });
+                if (fps > 0)
+                {
+                    it.ForeColor = Bad;
+                    if (rateAvg.TryGetValue(v.Id, out var avg) && (limitMbps == null || avg < limitMbps)) { limitMbps = avg; limitWho = v.Addr; }
+                }
+                lvViewers.Items.Add(it);
+            }
+            lvViewers.EndUpdate();
+            foreach (var k in rateAvg.Keys.Where(k => !s.Viewers.Any(v => v.Id == k)).ToList()) rateAvg.Remove(k);
+            lblTotal.Text = L.F("{0} 人　{1:0.0} Mbps", s.Viewers.Count, total);
+            if (limitMbps != null)
+            {
+                int kbps = (int)(Math.Floor(limitMbps.Value * 0.85 * 1000 / 500) * 500);   // 上限の 85% を 500 単位で切り捨て
+                lblAdvice.Text = L.F("{0} Kbps 以下にしてください（{1} には約 {2:0.0} Mbps までしか届いていません）", Math.Max(kbps, 500), limitWho, limitMbps);
+                lblAdvice.ForeColor = Bad;
+            }
+            else if (s.Viewers.Count > 0) { lblAdvice.Text = L.T("取りこぼしなし（今のビットレートで全員に届いています）"); lblAdvice.ForeColor = Ok; }
+            else { lblAdvice.Text = L.T("視聴者が来ると表示します"); lblAdvice.ForeColor = SystemColors.ControlText; }
+
+            prevSnap = s; prevTime = now;
+        }
+
+        // ================================================================ ポート・キー
+        void ShowPortList()
+        {
+            if (mape == null) return;
+            using (var f = new Form { Text = L.F("使えるポート（{0}）", mape.Name), ClientSize = new Size(560, 420), StartPosition = FormStartPosition.CenterParent, Font = Font, MinimizeBox = false, MaximizeBox = false })
+            {
+                var tb = new TextBox
+                {
+                    Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 10f), BackColor = Color.White,
+                    Text = L.F("全 {0} 区間、各 {1} ポート{2}{3}{4}", mape.Ranges.Count, mape.Ranges[0][1] - mape.Ranges[0][0] + 1, Environment.NewLine, Environment.NewLine, mape.RangesText()),
+                };
+                f.Controls.Add(tb);
+                f.ShowDialog(this);
+            }
+        }
+
+        async void ChangePort()
+        {
+            using (var f = new Form { Text = L.T("ポートの変更"), ClientSize = new Size(380, 150), StartPosition = FormStartPosition.CenterParent, Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false })
+            {
+                var num = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = settings.RtspPort, Location = new Point(20, 45), Width = 120 };
+                var note = new Label { AutoSize = true, Location = new Point(20, 15), Text = mape != null ? L.T("「使えるポート一覧」の範囲から選んでください") : L.T("1024〜65535 の空いているポート") };
+                var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(190, 100), AutoSize = true };
+                var cancel = new Button { Text = L.T("キャンセル"), DialogResult = DialogResult.Cancel, Location = new Point(275, 100), AutoSize = true };
+                f.Controls.AddRange(new Control[] { note, num, ok, cancel });
+                f.AcceptButton = ok; f.CancelButton = cancel;
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                int port = (int)num.Value;
+                if (port == settings.RtspPort) return;
+                if (mape != null && !mape.Contains(port) &&
+                    MessageBox.Show(this, L.F("ポート {0} は {1} で使えない範囲です。外からつながりません。\nこのまま変更しますか？", port, mape.Name), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
+                int oldPort = settings.RtspPort;
+                settings.RtspPort = port;
+                settings.Save(SettingsPath);
+                MediaMtx.WriteConfig(ConfigPath, settings);
+                lblFirewall.Text = L.T("サーバー起動時に設定");
+                lblFirewall.ForeColor = SystemColors.ControlText;
+                upnpMode = UpnpMode.NotYet; ResetReach(); UpdateReachLabels();
+                RefreshInfo();
+                await AskRemoveOldRulesAsync(oldPort, port);
+                await RestartIfRunningAsync();
+                await RefreshRuleCountAsync();
+            }
+        }
+
+        // 以前のポートの規則が残っていれば、消すかどうかを聞く（消すときは新しいポートの規則も同じ UAC で作る）
+        async Task AskRemoveOldRulesAsync(int oldPort, int newPort)
+        {
+            List<FwRule> fw = new List<FwRule>(); List<UpnpMapping> up = new List<UpnpMapping>();
+            try { fw = await Task.Run(() => Firewall.List()); } catch { }
+            try { up = await Task.Run(() => RunSta(() => Upnp.List())); } catch { }
+            var oldFw = fw.Where(r => r.Port == oldPort.ToString()).ToList();
+            var oldUp = up.Where(m => m.Port == oldPort).ToList();
+            if (oldFw.Count == 0 && oldUp.Count == 0) return;
+
+            var lines = new List<string>();
+            if (oldFw.Count > 0) lines.Add(L.F("・ファイアウォール：受信 TCP {0}（{1} 件）", oldPort, oldFw.Count));
+            foreach (var m in oldUp) lines.Add(L.F("・ルーター（UPnP）：TCP {0} → {1}:{2}", m.Port, m.Client, m.Port));
+            string msg = L.F("以前のポート {0} の規則が残っています。\n\n{1}\n\n削除しますか？", oldPort, string.Join("\n", lines)) +
+                         (oldFw.Count > 0 ? L.T("\n（ファイアウォールの変更で UAC が 1 回出ます。新しいポートの規則も同時に作ります）") : "");
+            if (MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            if (oldFw.Count > 0)
+            {
+                string err = null;
+                bool ok = await Task.Run(() => Firewall.ApplyElevated(oldFw.Select(r => r.Id), newPort, out err));
+                if (ok) { lblFirewall.Text = L.F("設定済み（受信 TCP {0}）", newPort); lblFirewall.ForeColor = Ok; Log(L.F("ファイアウォール：TCP {0} の規則を削除し、TCP {1} を追加しました", oldPort, newPort)); }
+                else MessageBox.Show(this, L.T("ファイアウォールの規則を変更できませんでした。\n") + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            foreach (var m in oldUp)
+            {
+                try { await Task.Run(() => RunSta(() => { Upnp.Remove(m.Port); return 0; })); Log(L.F("ルーター（UPnP）：TCP {0} の登録を削除しました", m.Port)); }
+                catch (Exception ex) { MessageBox.Show(this, L.F("ルーター（UPnP）の TCP {0} を削除できませんでした。\n", m.Port) + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            }
+        }
+
+        // 使っていない規則の数を数えて、警告欄に出す
+        int unusedRules;
+        async Task RefreshRuleCountAsync()
+        {
+            int port = settings.RtspPort; string lan = net?.LanIp;
+            int n = 0;
+            try { var fw = await Task.Run(() => Firewall.List()); n += fw.Count - (fw.Any(r => r.Matches(port) && r.Active) ? 1 : 0); } catch { }
+            try { var up = await Task.Run(() => RunSta(() => Upnp.List())); n += up.Count(m => !(m.Port == port && m.Client == lan)); } catch { }
+            unusedRules = n;
+            RefreshInfo();
+        }
+
+        // ================================================================ 規則の管理
+        void ManageRules()
+        {
+            using (var f = new Form { Text = L.T("規則の管理"), ClientSize = new Size(700, 420), StartPosition = FormStartPosition.CenterParent, Font = Font, MinimizeBox = false, MinimumSize = new Size(560, 320) })
+            {
+                var note = new Label
+                {
+                    Dock = DockStyle.Top, Height = 48, Padding = new Padding(4),
+                    Text = L.T("このアプリが作ったファイアウォールの規則と、ルーターへのポート開放（UPnP）の登録です。\n") +
+                           L.T("削除したものは、サーバー起動時に必要な分だけ作り直されます。ファイアウォールの削除には UAC が出ます。"),
+                };
+                var lv = new ListView { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true };
+                lv.Columns.Add(L.T("種類"), 150); lv.Columns.Add(L.T("内容"), 330); lv.Columns.Add(L.T("状態"), 160);
+                var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(4) };
+                var btnClose = new Button { Text = L.T("閉じる"), AutoSize = true, DialogResult = DialogResult.Cancel };
+                var btnDelete = new Button { Text = L.T("チェックしたものを削除"), AutoSize = true };
+                var btnUnused = new Button { Text = L.T("未使用をすべてチェック"), AutoSize = true };
+                var btnReload = new Button { Text = L.T("再読み込み"), AutoSize = true };
+                var status = new Label { AutoSize = true, Margin = new Padding(3, 8, 12, 3), ForeColor = Color.DimGray };
+                bar.Controls.AddRange(new Control[] { btnClose, btnDelete, btnUnused, btnReload, status });
+                f.Controls.Add(lv); f.Controls.Add(note); f.Controls.Add(bar);
+                f.CancelButton = btnClose;
+
+                async Task Reload()
+                {
+                    status.Text = L.T("読み込み中...");
+                    btnDelete.Enabled = btnUnused.Enabled = btnReload.Enabled = false;
+                    lv.Items.Clear();
+                    int port = settings.RtspPort; string lan = net?.LanIp;
+                    string upErr = null;
+                    List<FwRule> fw = new List<FwRule>(); List<UpnpMapping> up = new List<UpnpMapping>();
+                    try { fw = await Task.Run(() => Firewall.List()); } catch { }
+                    try { up = await Task.Run(() => RunSta(() => Upnp.List())); } catch (Exception ex) { upErr = ex.Message; }
+                    if (f.IsDisposed) return;
+                    bool usedOne = false;
+                    foreach (var r in fw.OrderBy(r => r.Port))
+                    {
+                        string state;
+                        if (r.Matches(port) && !r.Active) state = L.T("未適用（PC の再起動が必要）");
+                        else if (r.Matches(port) && !usedOne) { state = L.T("使用中"); usedOne = true; }
+                        else if (r.Matches(port)) state = L.T("重複（未使用）");
+                        else state = L.T("未使用");
+                        var it = new ListViewItem(new[] { L.T("ファイアウォール"), L.F("{0}　受信 {1} {2}", r.Name, r.Protocol, r.Port) + (r.Enabled ? "" : L.T("（無効）")), state }) { Tag = r };
+                        if (state != L.T("使用中")) it.ForeColor = Warn;
+                        lv.Items.Add(it);
+                    }
+                    foreach (var m in up.OrderBy(m => m.Port))
+                    {
+                        bool used = m.Port == port && m.Client == lan;
+                        var it = new ListViewItem(new[] { L.T("ルーター（UPnP）"), $"TCP {m.Port} → {m.Client}:{m.Port}", used ? L.T("使用中") : L.T("未使用") }) { Tag = m };
+                        if (!used) it.ForeColor = Warn;
+                        lv.Items.Add(it);
+                    }
+                    var lb = await Task.Run(() => SelfAccess.Find());
+                    if (lb != null)
+                        foreach (var a in lb.Addresses)
+                        {
+                            bool used = settings.SelfGlobal && a == net?.GlobalIp;
+                            var it = new ListViewItem(new[] { L.T("この PC 用の住所"), L.F("{0}（仮想アダプター {1}）", a, lb.Name), used ? L.T("使用中") : L.T("未使用") }) { Tag = new SelfAddr { Ip = a } };
+                            if (!used) it.ForeColor = Warn;
+                            lv.Items.Add(it);
+                        }
+                    status.Text = L.F("{0} 件", lv.Items.Count) + (upErr != null ? L.F("（ルーター：{0}）", upErr) : "");
+                    btnDelete.Enabled = btnUnused.Enabled = btnReload.Enabled = true;
+                }
+
+                btnReload.Click += async (s, e) => await Reload();
+                btnUnused.Click += (s, e) => { foreach (ListViewItem it in lv.Items) it.Checked = it.SubItems[2].Text != L.T("使用中"); };
+                btnDelete.Click += async (s, e) =>
+                {
+                    var items = lv.CheckedItems.Cast<ListViewItem>().ToList();
+                    if (items.Count == 0) return;
+                    bool inUse = items.Any(it => it.SubItems[2].Text == L.T("使用中"));
+                    string msg = L.F("{0} 件を削除します。", items.Count) + (inUse ? L.T("\n使用中のものが含まれています。削除すると、次にサーバーを起動するまで外からつながりません。") : "") + L.T("\nよろしいですか？");
+                    if (MessageBox.Show(f, msg, f.Text, MessageBoxButtons.YesNo, inUse ? MessageBoxIcon.Warning : MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    btnDelete.Enabled = false;
+                    var fwIds = items.Select(it => it.Tag).OfType<FwRule>().Select(r => r.Id).ToList();
+                    var ups = items.Select(it => it.Tag).OfType<UpnpMapping>().ToList();
+                    var errors = new List<string>();
+                    if (fwIds.Count > 0)
+                    {
+                        status.Text = L.T("ファイアウォールの規則を削除中（UAC が出たら「はい」）...");
+                        string err = null;
+                        if (!await Task.Run(() => Firewall.ApplyElevated(fwIds, null, out err))) errors.Add(L.T("ファイアウォール：") + err);
+                    }
+                    var selfDel = items.Where(it => it.Tag is SelfAddr).ToList();
+                    if (selfDel.Count > 0)
+                    {
+                        // 残すのは「使用中」で、チェックされていないものだけ
+                        bool keepUsed = settings.SelfGlobal && net?.GlobalIp != null && !selfDel.Any(it => ((SelfAddr)it.Tag).Ip == net.GlobalIp);
+                        string keep = keepUsed ? net.GlobalIp : null;
+                        status.Text = L.T("この PC 用の住所を外しています（UAC が出たら「はい」）...");
+                        string err = null;
+                        if (!await Task.Run(() => SelfAccess.ApplyElevated(keep, out err))) errors.Add(L.T("この PC 用の住所：") + err);
+                    }
+                    foreach (var m in ups)
+                    {
+                        try { await Task.Run(() => RunSta(() => { Upnp.Remove(m.Port); return 0; })); }
+                        catch (Exception ex) { errors.Add(L.F("ルーター TCP {0}：{1}", m.Port, ex.Message)); }
+                    }
+                    if (inUse)
+                    {
+                        lblFirewall.Text = L.T("削除済み（サーバー起動時に設定）");
+                        lblFirewall.ForeColor = SystemColors.ControlText;
+                        upnpMode = UpnpMode.NotYet; UpdateReachLabels();
+                    }
+                    Log(L.F("規則の管理：{0} 件を削除", items.Count) + (errors.Count > 0 ? L.T("（一部失敗）") : ""));
+                    if (errors.Count > 0) MessageBox.Show(f, L.T("削除できなかったものがあります。\n\n") + string.Join("\n", errors), f.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    await Reload();
+                };
+                f.Shown += async (s, e) => await Reload();
+                f.ShowDialog(this);
+            }
+            _ = RefreshRuleCountAsync();
+        }
+
+        async void NewKey()
+        {
+            if (MessageBox.Show(this, L.T("キーとパスワードを作り直します。\nVRChat の URL と OBS のストリームキーが変わります。よろしいですか？"), Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            settings.StreamKey = Settings.NewRandom(24);
+            settings.PublishPass = Settings.NewRandom(24);
+            settings.Save(SettingsPath);
+            MediaMtx.WriteConfig(ConfigPath, settings);
+            RefreshInfo();
+            Log(L.T("キーとパスワードを作り直しました"));
+            await RestartIfRunningAsync();
+        }
+    }
+}

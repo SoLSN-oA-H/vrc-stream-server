@@ -1,0 +1,703 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace VrcStreamServer
+{
+    // ---------------------------------------------------------------- 設定（settings.json）
+    public class Settings
+    {
+        public string StreamKey;
+        public string PublishPass;
+        public int RtspPort = 8554;
+        public string Adapter = "";   // 使うネットワーク（アダプター名）。空なら自動
+        public bool SelfGlobal = true; // この PC でもインターネット越しの URL で見る（仮想アダプターにグローバル IP を付ける）
+        public string Lang = "";       // 表示言語（ja / zh / en / ko）。空なら Windows の言語から選ぶ
+
+        // 画面を作る前に言語だけ読む。設定ファイルがあるのに言語がない（古い版）なら日本語、ファイルがなければ Windows の言語
+        public static string PeekLang(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return L.Detect();
+                var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8));
+                return d.TryGetValue("lang", out var v) && v is string s && s.Length > 0 ? s : "ja";
+            }
+            catch { return L.Detect(); }
+        }
+
+        public static string NewRandom(int len)
+        {
+            const string chars = "abcdefghijkmnpqrstuvwxyz23456789";
+            var buf = new byte[len];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(buf);
+            var sb = new StringBuilder(len);
+            foreach (var b in buf) sb.Append(chars[b % chars.Length]);
+            return sb.ToString();
+        }
+
+        public static Settings LoadOrCreate(string path, out bool created)
+        {
+            created = false;
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8));
+                    var s = new Settings
+                    {
+                        StreamKey = d["streamKey"] as string,
+                        PublishPass = d["publishPass"] as string,
+                        RtspPort = d.ContainsKey("rtspPort") ? Convert.ToInt32(d["rtspPort"]) : 8554,
+                        Adapter = d.ContainsKey("adapter") ? (d["adapter"] as string ?? "") : "",
+                        SelfGlobal = !d.ContainsKey("selfGlobal") || (d["selfGlobal"] is bool sg && sg),
+                        Lang = d.ContainsKey("lang") ? (d["lang"] as string ?? "") : "",
+                    };
+                    if (!string.IsNullOrEmpty(s.StreamKey) && !string.IsNullOrEmpty(s.PublishPass)) return s;
+                }
+                catch { }
+            }
+            created = true;
+            return new Settings { StreamKey = NewRandom(24), PublishPass = NewRandom(24) };
+        }
+
+        public void Save(string path)
+        {
+            var d = new Dictionary<string, object> { ["streamKey"] = StreamKey, ["publishPass"] = PublishPass, ["rtspPort"] = RtspPort, ["adapter"] = Adapter ?? "", ["selfGlobal"] = SelfGlobal, ["lang"] = Lang ?? "" };
+            File.WriteAllText(path, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+        }
+    }
+
+    // ---------------------------------------------------------------- MAP-E（IPv4 共有回線）のポート計算
+    public class MapE
+    {
+        public string Name;
+        public bool Verified;
+        public List<int[]> Ranges = new List<int[]>();
+
+        public static MapE Detect(IPAddress v6)
+        {
+            if (v6 == null || v6.AddressFamily != AddressFamily.InterNetworkV6) return null;
+            var b = v6.GetAddressBytes();
+            string p32 = $"{b[0]:x2}{b[1]:x2}:{b[2]:x2}{b[3]:x2}";
+            int offset, psidLen, psid; string name; bool verified;
+            if (p32 == "2400:4050")
+            {   // OCN バーチャルコネクト：オフセット 6、PSID 長 6（16 ポート × 63 区間）
+                name = L.T("OCN バーチャルコネクト"); offset = 6; psidLen = 6; psid = b[6] & 0x3F; verified = true;
+            }
+            else if (new[] { "240b:0010", "240b:0011", "240b:0012", "240b:0250", "240b:0251", "240b:0252", "240b:0253" }.Contains(p32))
+            {   // v6プラス：オフセット 4、PSID 長 8（16 ポート × 15 区間）
+                name = L.T("v6プラス"); offset = 4; psidLen = 8; psid = b[6]; verified = false;
+            }
+            else return null;
+
+            var m = new MapE { Name = name, Verified = verified };
+            int size = 1 << (16 - offset - psidLen);
+            for (int a = 1; a < (1 << offset); a++)
+            {
+                int start = (a << (16 - offset)) | (psid << (16 - offset - psidLen));
+                m.Ranges.Add(new[] { start, start + size - 1 });
+            }
+            return m;
+        }
+
+        public bool Contains(int port) => Ranges.Any(r => port >= r[0] && port <= r[1]);
+
+        public int PickPort()
+        {
+            var r = Ranges.FirstOrDefault(x => x[0] >= 8000) ?? Ranges[0];
+            return r[0];
+        }
+
+        public string RangesText(int perLine = 5)
+        {
+            var cells = Ranges.Select(r => $"{r[0]}-{r[1]}".PadRight(12)).ToList();
+            var sb = new StringBuilder();
+            for (int i = 0; i < cells.Count; i += perLine)
+                sb.AppendLine(string.Join(" ", cells.Skip(i).Take(perLine)).TrimEnd());
+            return sb.ToString();
+        }
+    }
+
+    // ---------------------------------------------------------------- ネットワーク情報
+    public class NetInfo
+    {
+        public string LanIp;
+        public IPAddress Ipv6;
+        public string GlobalIp;
+        public string Gateway;
+        public string AdapterName;   // 使っているネットワーク（アダプター名）
+        public bool IsDefault;       // インターネットへの既定の経路か
+        public bool Fallback;        // 選んだネットワークが見つからず、自動で選んだ
+        public string OuterRouter;   // 2 段目のルーター（プライベート IP）。null なら 1 段
+
+        public class Candidate
+        {
+            public string Name, Description, Ip, Gateway;
+            public IPAddress Ipv6;
+            public bool IsDefault;
+            public string Label => L.F("{0}（{1}、ゲートウェイ {2}）", Name, Ip, Gateway) + (IsDefault ? L.T("［既定の経路］") : "");
+        }
+
+        [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
+        static extern int GetBestInterface(uint destAddr, out uint bestIfIndex);
+
+        // インターネットにつながっている（IPv4 とゲートウェイがある）ネットワークの一覧
+        public static List<Candidate> Candidates()
+        {
+            int bestIndex = -1;
+            try
+            {
+                if (GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("8.8.8.8").GetAddressBytes(), 0), out uint idx) == 0) bestIndex = (int)idx;
+            }
+            catch { }
+            var list = new List<Candidate>();
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                var p = ni.GetIPProperties();
+                var gw = p.GatewayAddresses.Select(g => g.Address)
+                          .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any));
+                if (gw == null) continue;
+                var v4 = p.UnicastAddresses.Select(u => u.Address).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+                if (v4 == null) continue;
+                int index = -2;
+                try { index = p.GetIPv4Properties().Index; } catch { }
+                list.Add(new Candidate
+                {
+                    Name = ni.Name, Description = ni.Description, Ip = v4.ToString(), Gateway = gw.ToString(),
+                    Ipv6 = p.UnicastAddresses.Select(u => u.Address)
+                            .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetworkV6 && (a.GetAddressBytes()[0] & 0xE0) == 0x20),
+                    IsDefault = index == bestIndex,
+                });
+            }
+            return list.OrderByDescending(c => c.IsDefault).ToList();
+        }
+
+        // preferred（アダプター名）を使う。見つからなければ既定の経路のものを使う
+        public static NetInfo Detect(string preferred)
+        {
+            var cands = Candidates();
+            var c = (!string.IsNullOrEmpty(preferred) ? cands.FirstOrDefault(x => x.Name == preferred) : null);
+            bool fallback = !string.IsNullOrEmpty(preferred) && c == null;
+            c = c ?? cands.FirstOrDefault(x => x.IsDefault) ?? cands.FirstOrDefault();
+            var info = new NetInfo { Fallback = fallback };
+            if (c == null) return info;
+            info.AdapterName = c.Name; info.LanIp = c.Ip; info.Gateway = c.Gateway; info.Ipv6 = c.Ipv6; info.IsDefault = c.IsDefault;
+            return info;
+        }
+
+        public void DetectGlobalIp()
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("https://api.ipify.org");
+                req.Timeout = 5000;
+                using (var res = req.GetResponse())
+                using (var sr = new StreamReader(res.GetResponseStream()))
+                {
+                    var s = sr.ReadToEnd().Trim();
+                    if (IPAddress.TryParse(s, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork) GlobalIp = s;
+                }
+            }
+            catch { }
+        }
+
+        // 2 ホップ目がプライベート IP なら、ルーターが 2 段になっている可能性が高い
+        public void DetectDoubleNat()
+        {
+            OuterRouter = null;
+            if (!IsDefault) return;   // ping は既定の経路を通るので、既定でないネットワークは調べられない
+            try
+            {
+                using (var ping = new Ping())
+                {
+                    var reply = ping.Send("8.8.8.8", 1500, new byte[32], new PingOptions(2, true));
+                    var a = reply?.Address;
+                    if (a != null && (reply.Status == IPStatus.TtlExpired) && IsPrivate(a) && a.ToString() != Gateway)
+                        OuterRouter = a.ToString();
+                }
+            }
+            catch { }
+        }
+
+        public static bool IsPrivate(IPAddress a)
+        {
+            var b = a.GetAddressBytes();
+            if (b.Length != 4) return false;
+            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+        }
+    }
+
+    // ---------------------------------------------------------------- この PC からもグローバル IP の URL で見る
+    // モデムは家の中からの自分宛て（グローバル IP）を折り返さないため、仮想アダプター（Microsoft KM-TEST Loopback Adapter）に
+    // グローバル IP を付けて、この PC からの接続をそのまま自分のサーバーへ届ける。本物の有線・Wi-Fi には絶対に付けない
+    // （付けると Windows がそのアダプターの DHCP を切り、ネットが切れることを確認済み）
+    public static class SelfAccess
+    {
+        public class Loopback { public int Index; public string Name; public List<string> Addresses = new List<string>(); }
+
+        public static Loopback Find()
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.Description.IndexOf("KM-TEST Loopback", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var lb = new Loopback { Name = ni.Name };
+                try { lb.Index = ni.GetIPProperties().GetIPv4Properties().Index; } catch { continue; }
+                lb.Addresses = ni.GetIPProperties().UnicastAddresses.Select(u => u.Address)
+                    .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !a.ToString().StartsWith("169.254."))
+                    .Select(a => a.ToString()).ToList();
+                return lb;
+            }
+            return null;
+        }
+
+        static string Encode(string s) => Convert.ToBase64String(Encoding.Unicode.GetBytes(s));
+
+        // 仮想アダプターの IPv4 アドレスを、globalIp だけにする（null ならすべて外す）。UAC が 1 回出る
+        public static bool ApplyElevated(string globalIp, out string error)
+        {
+            error = null;
+            var lb = Find();
+            if (lb == null) { error = L.T("仮想アダプター（Microsoft KM-TEST Loopback Adapter）がありません"); return false; }
+            if (globalIp != null && !IPAddress.TryParse(globalIp, out _)) { error = L.T("グローバル IP が不正です"); return false; }
+            var sb = new StringBuilder("$ErrorActionPreference = 'Stop';");
+            // 念のため、実行時にも対象が仮想アダプターであることを確かめる
+            sb.Append($"$a = Get-NetAdapter -InterfaceIndex {lb.Index}; if ($a.InterfaceDescription -notlike '*KM-TEST Loopback*') {{ exit 3 }};");
+            sb.Append($"Get-NetIPAddress -InterfaceIndex {lb.Index} -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {{ $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -ne '{globalIp}' }} | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue;");
+            if (globalIp != null)
+                sb.Append($"if (-not (Get-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -ErrorAction SilentlyContinue)) {{ New-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -PrefixLength 32 -SkipAsSource $false | Out-Null }};");
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(sb.ToString()))
+                    { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+                p.WaitForExit();
+                if (p.ExitCode == 3) { error = L.T("対象が仮想アダプターではないため中止しました"); return false; }
+                var after = Find();
+                bool ok = globalIp == null ? after == null || after.Addresses.Count == 0
+                                           : after != null && after.Addresses.Count == 1 && after.Addresses[0] == globalIp;
+                if (!ok) error = L.F("設定できませんでした（終了コード {0}）", p.ExitCode);
+                return ok;
+            }
+            catch (System.ComponentModel.Win32Exception) { error = L.T("UAC が拒否されました"); return false; }
+            catch (Exception e) { error = e.Message; return false; }
+        }
+
+        // この PC から globalIp:port に実際につながるか
+        public static bool CanConnect(string globalIp, int port)
+        {
+            try
+            {
+                using (var c = new TcpClient())
+                {
+                    var ar = c.BeginConnect(globalIp, port, null, null);
+                    return ar.AsyncWaitHandle.WaitOne(2000) && c.Connected;
+                }
+            }
+            catch { return false; }
+        }
+    }
+
+    // ---------------------------------------------------------------- 回線の速度
+    public static class LinkSpeed
+    {
+        // Wi-Fi のリンク速度（受信・送信、Mbps）。netsh wlan show interfaces の "(Mbps)" の行を読む（1 行目が受信、2 行目が送信）
+        public static Dictionary<string, double[]> WifiRates()
+        {
+            var result = new Dictionary<string, double[]>();
+            try
+            {
+                var psi = new ProcessStartInfo("netsh.exe", "wlan show interfaces")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.Default };
+                string text;
+                using (var p = Process.Start(psi)) { text = p.StandardOutput.ReadToEnd(); p.WaitForExit(5000); }
+                string name = null; var rates = new List<double>();
+                void Flush() { if (name != null && rates.Count >= 2) result[name] = new[] { rates[0], rates[1] }; }
+                foreach (var raw in text.Split('\n'))
+                {
+                    var line = raw.Trim();
+                    int c = line.IndexOf(':');
+                    if (c < 0) continue;
+                    string key = line.Substring(0, c).Trim(), val = line.Substring(c + 1).Trim();
+                    if (key == "Name" || key == "名前")
+                    {
+                        Flush(); name = val; rates = new List<double>();
+                    }
+                    else if (key.Contains("(Mbps)") && double.TryParse(val, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
+                        rates.Add(v);
+                }
+                Flush();
+            }
+            catch { }
+            return result;
+        }
+
+        // アダプターごとの送受信バイト数（累計）とリンク速度
+        public static List<(string Name, bool Wireless, double LinkMbps, double Sent, double Received)> Adapters()
+        {
+            var list = new List<(string, bool, double, double, double)>();
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                var p = ni.GetIPProperties();
+                if (!p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any))) continue;
+                var st = ni.GetIPStatistics();
+                list.Add((ni.Name, ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211, ni.Speed / 1e6, st.BytesSent, st.BytesReceived));
+            }
+            return list;
+        }
+    }
+
+    // ---------------------------------------------------------------- Windows ファイアウォール
+    public class FwRule
+    {
+        public string Id;          // 規則の内部名（GUID など）
+        public string Name;        // 表示名
+        public bool Enabled, Inbound, Allow;
+        public bool Active;        // 実際に適用されている（ActiveStore にある）か
+        public string Protocol, Port;
+        public string Profile = "Any";   // Any / Public / Private / Domain（複数は "Private, Public"）
+        public bool Matches(int port) => Enabled && Inbound && Allow && Protocol == "TCP" && Port == port.ToString();
+        // category（Public / Private / DomainAuthenticated）のネットワークで有効か
+        public bool Covers(string category)
+        {
+            if (string.IsNullOrEmpty(category) || Profile == "Any") return true;
+            string want = category.StartsWith("Domain") ? "Domain" : category;
+            return Profile.Split(',').Any(x => x.Trim() == want);
+        }
+    }
+
+    public static class Firewall
+    {
+        public const string Prefix = "VRC Stream Server";
+        public static string RuleName(int port) => $"{Prefix} (TCP {port})";
+
+        static string Encode(string script) => Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        static string Q(string s) => "'" + s.Replace("'", "''") + "'";
+
+        // このアプリが作った規則（表示名が "VRC Stream Server" で始まるもの）の一覧
+        public static List<FwRule> List()
+        {
+            string script =
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" +
+                $"$act = @(Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName {Q(Prefix + "*")} -ErrorAction SilentlyContinue | ForEach-Object {{ $_.Name }});" +
+                $"$a = @(Get-NetFirewallRule -DisplayName {Q(Prefix + "*")} -ErrorAction SilentlyContinue | ForEach-Object {{" +
+                "  $pf = $_ | Get-NetFirewallPortFilter;" +
+                "  [pscustomobject]@{ Id = $_.Name; Name = $_.DisplayName; Enabled = [string]$_.Enabled; Dir = [string]$_.Direction;" +
+                "                     Action = [string]$_.Action; Proto = [string]$pf.Protocol; Port = [string]($pf.LocalPort -join ',');" +
+                "                     Active = [string]($act -contains $_.Name); Profile = [string]$_.Profile } });" +
+                "ConvertTo-Json -InputObject $a -Compress";
+            var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
+            using (var p = Process.Start(psi))
+            {
+                string json = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(20000);
+                var list = new List<FwRule>();
+                if (string.IsNullOrWhiteSpace(json)) return list;
+                var obj = new JavaScriptSerializer().DeserializeObject(json);
+                var items = obj as object[] ?? (obj is Dictionary<string, object> one ? new object[] { one } : new object[0]);
+                foreach (Dictionary<string, object> d in items)
+                {
+                    list.Add(new FwRule
+                    {
+                        Id = d["Id"] as string, Name = d["Name"] as string,
+                        Enabled = (d["Enabled"] as string) == "True", Inbound = (d["Dir"] as string) == "Inbound",
+                        Allow = (d["Action"] as string) == "Allow", Protocol = d["Proto"] as string, Port = d["Port"] as string,
+                        Active = (d["Active"] as string) == "True",
+                        Profile = d.ContainsKey("Profile") ? (d["Profile"] as string ?? "Any") : "Any",
+                    });
+                }
+                return list;
+            }
+        }
+
+        // 受信許可の規則（TCP port）が実際に適用されているか。重複はここでは問題にしない（「規則の管理」で消せる）
+        // ※ 作り直し（削除→追加）でファイアウォールが不調になる環境があったため、使える規則があれば触らない
+        public static bool HasRule(int port, List<FwRule> rules = null, string category = null)
+        {
+            rules = rules ?? List();
+            return rules.Any(r => r.Matches(port) && r.Active && r.Covers(category));
+        }
+
+        // ネットワークの種類（Public / Private / DomainAuthenticated）。分からなければ null
+        public static string Category(string adapterName)
+        {
+            if (string.IsNullOrEmpty(adapterName)) return null;
+            string script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" +
+                            $"(Get-NetConnectionProfile -InterfaceAlias {Q(adapterName)} -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory";
+            try
+            {
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
+                using (var p = Process.Start(psi))
+                {
+                    string s = p.StandardOutput.ReadToEnd().Trim();
+                    p.WaitForExit(10000);
+                    return s.Length > 0 ? s : null;
+                }
+            }
+            catch { return null; }
+        }
+
+        public static string CategoryJa(string c) =>
+            c == "Public" ? L.T("パブリック") : c == "Private" ? L.T("プライベート") : c != null && c.StartsWith("Domain") ? L.T("ドメイン") : L.T("不明");
+
+        // 保存はされているが Windows に適用されていない規則があるか（ファイアウォールの不調）
+        public static bool SavedButInactive(int port, List<FwRule> rules = null)
+        {
+            rules = rules ?? List();
+            return rules.Any(r => r.Matches(port)) && !rules.Any(r => r.Matches(port) && r.Active);
+        }
+
+        // 管理者権限（UAC 1 回）で removeIds の規則を消し、addPort の規則を 1 件だけ作る（同じポートの重複も消す）
+        public static bool ApplyElevated(IEnumerable<string> removeIds, int? addPort, out string error)
+        {
+            error = null;
+            var ids = (removeIds ?? Enumerable.Empty<string>()).ToList();
+            if (addPort != null)
+                ids.AddRange(List().Where(r => r.Port == addPort.ToString()).Select(r => r.Id));   // 同じポートは作り直す
+            ids = ids.Distinct().ToList();
+            if (ids.Count == 0 && addPort == null) return true;
+
+            string logPath = Path.Combine(Path.GetTempPath(), "VrcStreamServer_firewall.log");
+            try { File.Delete(logPath); } catch { }
+            var sb = new StringBuilder("$ErrorActionPreference = 'Stop'; try {");
+            foreach (var id in ids) sb.Append($"Remove-NetFirewallRule -Name {Q(id)} -ErrorAction SilentlyContinue;");
+            if (addPort != null)
+                sb.Append($"New-NetFirewallRule -DisplayName {Q(RuleName(addPort.Value))} -Group {Q(Prefix)} -Direction Inbound -Protocol TCP -LocalPort {addPort} -Action Allow -Profile Any | Out-Null;");
+            sb.Append($"}} catch {{ ($_ | Out-String) | Out-File -Encoding utf8 {Q(logPath)}; exit 1 }}");
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(sb.ToString()))
+                    { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
+                p.WaitForExit();
+                // 環境によっては規則を作れていても New-NetFirewallRule がエラーを返すため、実際の規則で判定する
+                var after = List();
+                bool removed = !after.Any(r => ids.Contains(r.Id));
+                bool added = addPort == null || HasRule(addPort.Value, after);
+                if (removed && added) return true;
+                if (addPort != null && SavedButInactive(addPort.Value, after))
+                {
+                    error = L.T("規則は保存されましたが、Windows に適用されていません。PC を再起動してから、もう一度サーバーを起動してください");
+                    return false;
+                }
+                string detail = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "";
+                error = (!removed ? L.T("削除できなかった規則があります") : L.T("規則を追加できませんでした")) + (detail.Length > 0 ? L.T("：") + detail.Split('\n')[0].Trim() : "");
+                return false;
+            }
+            catch (System.ComponentModel.Win32Exception) { error = L.T("UAC が拒否されました"); return false; }
+            catch (Exception e) { error = e.Message; return false; }
+        }
+    }
+
+    // ---------------------------------------------------------------- ルーター（UPnP）
+    public class UpnpMapping
+    {
+        public int Port;
+        public string Client;
+        public bool Enabled;
+    }
+
+    public static class Upnp
+    {
+        public const string Desc = "VRC Stream Server";
+
+        static dynamic Collection()
+        {
+            dynamic nat = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.NATUPnP"));
+            dynamic col = nat.StaticPortMappingCollection;
+            if (col == null) throw new Exception(L.T("ルーターが UPnP に応答しません"));
+            return col;
+        }
+
+        // このアプリが登録したもの（説明が "VRC Stream Server"）の一覧
+        public static List<UpnpMapping> List()
+        {
+            var list = new List<UpnpMapping>();
+            foreach (dynamic m in Collection())
+            {
+                if ((string)m.Protocol != "TCP" || (string)m.Description != Desc) continue;
+                list.Add(new UpnpMapping { Port = (int)m.ExternalPort, Client = (string)m.InternalClient, Enabled = (bool)m.Enabled });
+            }
+            return list;
+        }
+
+        // TCP port → lanIp:port を登録する。同じポートで宛先が古い自分の登録は置き換える（他のポートには触れない）
+        public static string Map(int port, string lanIp)
+        {
+            dynamic col = Collection();
+            bool conflict = false, exists = false, replace = false;
+            foreach (dynamic m in col)
+            {
+                if ((string)m.Protocol != "TCP" || (int)m.ExternalPort != port) continue;
+                if ((string)m.Description != Desc) { conflict = true; continue; }
+                if ((string)m.InternalClient == lanIp && (int)m.InternalPort == port) exists = true; else replace = true;
+            }
+            if (conflict) throw new Exception(L.F("TCP {0} は別の機器・アプリが使用中", port));
+            if (replace) col.Remove(port, "TCP");
+            if (!exists) col.Add(port, "TCP", port, lanIp, true, Desc);
+            return $"TCP {port} → {lanIp}:{port}";
+        }
+
+        public static void Remove(int port)
+        {
+            dynamic col = Collection();
+            foreach (dynamic m in col)
+            {
+                if ((string)m.Protocol == "TCP" && (int)m.ExternalPort == port && (string)m.Description == Desc) { col.Remove(port, "TCP"); return; }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- MediaMTX
+    public static class MediaMtx
+    {
+        public const string Version = "v1.21.4";
+        public const string ZipSha256 = "835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8";
+        public static string ZipUrl => $"https://github.com/bluenviron/mediamtx/releases/download/{Version}/mediamtx_{Version}_windows_amd64.zip";
+
+        // exe に同梱した MediaMTX（vendor の zip を埋め込み）を展開する。同梱されていなければ false
+        public static bool ExtractBundled(string dir, Action<string> progress)
+        {
+            using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("mediamtx.zip"))
+            {
+                if (res == null) return false;
+                progress?.Invoke(L.T("MediaMTX を展開中..."));
+                Directory.CreateDirectory(dir);
+                var buf = new MemoryStream();
+                res.CopyTo(buf);
+                string hash;
+                using (var sha = SHA256.Create())
+                    hash = BitConverter.ToString(sha.ComputeHash(buf.ToArray())).Replace("-", "").ToLowerInvariant();
+                if (hash != ZipSha256) throw new Exception(L.F("SHA256 が一致しません（{0}）。中止しました。", hash));
+                buf.Position = 0;
+                using (var z = new ZipArchive(buf, ZipArchiveMode.Read))
+                {
+                    foreach (var e in z.Entries)
+                    {
+                        if (e.FullName != "mediamtx.exe" && e.FullName != "LICENSE") continue;
+                        e.ExtractToFile(Path.Combine(dir, e.FullName), true);
+                    }
+                }
+                return true;
+            }
+        }
+
+        public static void Download(string dir, Action<string> progress)
+        {
+            Directory.CreateDirectory(dir);
+            string zip = Path.Combine(Path.GetTempPath(), $"mediamtx_{Version}_{Guid.NewGuid():N}.zip");
+            try
+            {
+                progress?.Invoke(L.F("MediaMTX {0} をダウンロード中...", Version));
+                using (var wc = new WebClient())
+                {
+                    wc.DownloadProgressChanged += (s, e) => progress?.Invoke(L.F("MediaMTX {0} をダウンロード中... {1}%", Version, e.ProgressPercentage));
+                    wc.DownloadFileTaskAsync(ZipUrl, zip).GetAwaiter().GetResult();
+                }
+                string hash;
+                using (var sha = SHA256.Create())
+                using (var fs = File.OpenRead(zip))
+                    hash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                if (hash != ZipSha256) throw new Exception(L.F("SHA256 が一致しません（{0}）。中止しました。", hash));
+                using (var z = ZipFile.OpenRead(zip))
+                {
+                    foreach (var e in z.Entries)
+                    {
+                        if (e.FullName != "mediamtx.exe" && e.FullName != "LICENSE") continue;
+                        e.ExtractToFile(Path.Combine(dir, e.FullName), true);
+                    }
+                }
+            }
+            finally { try { File.Delete(zip); } catch { } }
+        }
+
+        public static string Template()
+        {
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("mediamtx.template.yml"))
+            using (var sr = new StreamReader(s, Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
+        public static void WriteConfig(string path, Settings st)
+        {
+            string yml = Template()
+                .Replace("__RTSP_PORT__", st.RtspPort.ToString())
+                .Replace("__RTMP_ADDR__", "127.0.0.1:1935")
+                .Replace("__PUB_PASS__", st.PublishPass)
+                .Replace("__STREAM_PATH__", "live/" + st.StreamKey);
+            File.WriteAllText(path, yml, new UTF8Encoding(false));
+        }
+
+        // 前回の異常終了などで残った、このフォルダの mediamtx.exe を止める
+        public static void KillOrphans(string exePath)
+        {
+            foreach (var p in Process.GetProcessesByName("mediamtx"))
+            {
+                try
+                {
+                    if (string.Equals(p.MainModule.FileName, exePath, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(3000); }
+                }
+                catch { }
+            }
+        }
+
+        public static bool PortInUse(int port)
+        {
+            return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port);
+        }
+    }
+
+    // ---------------------------------------------------------------- MediaMTX の API
+    public class StatusSnapshot
+    {
+        public bool Online;
+        public string Codecs = "";
+        public double InboundBytes;
+        public List<(string Id, string Addr, double OutBytes)> Viewers = new List<(string, string, double)>();
+    }
+
+    public static class Api
+    {
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        static object Get(string path)
+        {
+            var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:9997/v3/" + path);
+            req.Timeout = 1500;
+            req.Proxy = null;
+            using (var res = req.GetResponse())
+            using (var sr = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+                return Json.DeserializeObject(sr.ReadToEnd());
+        }
+
+        public static StatusSnapshot Fetch()
+        {
+            var snap = new StatusSnapshot();
+            var paths = (Dictionary<string, object>)Get("paths/list");
+            foreach (Dictionary<string, object> p in (object[])paths["items"])
+            {
+                snap.Online = p.TryGetValue("online", out var o) && o is bool ob && ob;
+                snap.InboundBytes = Convert.ToDouble(p["inboundBytes"]);
+                if (p.TryGetValue("tracks2", out var t) && t is object[] tracks)
+                    snap.Codecs = string.Join(", ", tracks.Cast<Dictionary<string, object>>().Select(x => x["codec"] as string));
+            }
+            var conns = (Dictionary<string, object>)Get("rtsp/conns/list");
+            foreach (Dictionary<string, object> c in (object[])conns["items"])
+                snap.Viewers.Add(((string)c["id"], (string)c["remoteAddr"], Convert.ToDouble(c["outboundBytes"])));
+            return snap;
+        }
+    }
+}

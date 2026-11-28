@@ -1,0 +1,9 @@
+settings.json
+mediamtx/
+vendor/
+dist/
+src/bin/
+src/obj/
+/VrcStreamServer.exe
+/VrcStreamServer.exe.config
+*.log
