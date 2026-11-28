@@ -9,7 +9,7 @@
     <AssemblyName>VrcStreamServer</AssemblyName>
     <RootNamespace>VrcStreamServer</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.1</Version>
+    <Version>1.0.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>
