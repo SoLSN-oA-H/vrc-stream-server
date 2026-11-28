@@ -2,7 +2,7 @@
 
 [日本語](DETAILS.md) | [English](DETAILS.en.md) | **中文（简体）** | [한국어](DETAILS.ko.md)
 
-把自己的 Windows 电脑变成服务器，以低延迟把 OBS 的画面直播给 VRChat 里的朋友（与 TopazChat 相同的方式）。
+把自己的 Windows 电脑变成服务器，以低延迟把 OBS 的画面直播给 VRChat 里的朋友。
 
 ```
 OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ 朋友的 VRChat 视频播放器（AVPro）

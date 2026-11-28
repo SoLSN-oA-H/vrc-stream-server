@@ -2,7 +2,7 @@
 
 **日本語** | [English](DETAILS.en.md) | [中文（简体）](DETAILS.zh-CN.md) | [한국어](DETAILS.ko.md)
 
-自分の Windows PC をサーバーにして、OBS の映像を VRChat の友達に低遅延で配信する（TopazChat と同じ方式）。
+自分の Windows PC をサーバーにして、OBS の映像を VRChat の友達に低遅延で配信する。
 
 ```
 OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ 友達の VRChat 動画プレイヤー（AVPro）

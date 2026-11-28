@@ -2,7 +2,7 @@
 
 [日本語](DETAILS.md) | [English](DETAILS.en.md) | [中文（简体）](DETAILS.zh-CN.md) | **한국어**
 
-내 Windows PC를 서버로 만들어 OBS 화면을 VRChat 친구들에게 낮은 지연으로 방송합니다 (TopazChat과 같은 방식).
+내 Windows PC를 서버로 만들어 OBS 화면을 VRChat 친구들에게 낮은 지연으로 방송합니다.
 
 ```
 OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ 친구의 VRChat 동영상 플레이어 (AVPro)

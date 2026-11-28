@@ -2,7 +2,7 @@
 
 [日本語](DETAILS.md) | **English** | [中文（简体）](DETAILS.zh-CN.md) | [한국어](DETAILS.ko.md)
 
-Turn your own Windows PC into a server and stream OBS to your friends in VRChat with low latency (the same approach as TopazChat).
+Turn your own Windows PC into a server and stream OBS to your friends in VRChat with low latency.
 
 ```
 OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ friends' VRChat video players (AVPro)
