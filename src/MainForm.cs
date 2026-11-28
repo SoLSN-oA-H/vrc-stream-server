@@ -27,6 +27,7 @@ namespace VrcStreamServer
         MapE mape;
         Process server;
         bool ready, stopping, fetching;
+        string videoCodec;   // OBS から来ている映像のコーデック（H264 / H265 / AV1 など）
         StatusSnapshot prevSnap;
         DateTime prevTime;
 
@@ -233,6 +234,7 @@ namespace VrcStreamServer
             else if (lblFirewall.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ファイアウォールが設定されていません")); color = Bad; }
             else if (lblUpnp.ForeColor == Bad || (lblUpnp.ForeColor == Warn && reachAt == null)) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ルーターのポート開放ができていない可能性があります")); color = Warn; }
             else if (settings?.SelfGlobal == true && lblSelf.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("この PC から見る設定に問題があります")); color = Warn; }
+            else if (server != null && videoCodec != null && videoCodec != "H264") { text = L.F("ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）", videoCodec == "H265" ? "H.265 (HEVC)" : videoCodec); color = Warn; }
             else if (reachAt != null) { text = L.T("✔ 準備OK：URL を VRChat に貼れば見られます"); color = Ok; }
             else { text = L.T("✔ 動いています（外から届くかは、外から接続が来ると確認できます）"); color = Ok; }
             lblHealth.Text = text; lblHealth.ForeColor = color;
@@ -946,6 +948,7 @@ namespace VrcStreamServer
             double? inMbps = Mbps(s.InboundBytes, prevSnap?.InboundBytes);
             lblInput.Text = s.Online ? L.F("配信中　{0} Mbps　[{1}]", Fmt(inMbps), s.Codecs) : L.T("OBS からの配信なし");
             lblInput.ForeColor = s.Online ? Ok : SystemColors.ControlText;
+            videoCodec = s.Online ? s.Codecs.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(c => c == "H264" || c == "H265" || c == "AV1" || c == "VP9" || c == "VP8" || c == "MPEG-4 Video" || c == "M-JPEG") : null;
             if (server != null)
             {
                 SetState(s.Online ? (s.Viewers.Count > 0 ? L.F("配信中（{0} 人）", s.Viewers.Count) : L.T("配信中")) : L.T("配信待ち"), s.Online ? Ok : Warn);
