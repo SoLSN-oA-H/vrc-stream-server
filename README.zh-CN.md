@@ -12,6 +12,17 @@
 > 2. **无法端口转发的网络无法使用**（公寓共享网络、移动网络 / CGNAT 等）
 > 3. **观看者需要在 VRChat 设置中打开「Allow Untrusted URLs」**。Public 房间无法播放
 
+## 特点
+
+<img src="docs/screenshot.zh.png" width="640" alt="界面">
+
+- **一个 exe，一个按钮**：无需安装。防火墙和路由器（UPnP）自动设置
+- **观看者一目了然**：显示每个人的速度、丢包、国家和线路（推测 VPN・加速器），还会告诉你应降到多少码率
+- **自己和朋友用同一个 URL**：一键添加虚拟网卡，本机也能用互联网 URL 观看
+- **支持日本的 IPv6 线路（MAP-E）**：在 OCN Virtual Connect 等线路上自动选择外部可达的端口
+- **有过中国观众无需 VPN 观看的实例**（前提是直播者的公网 IP 没有被屏蔽）
+- **4 种语言**：日本語・中文・English・한국어。日本以外也能用（任何国家都需要端口转发；MAP-E 自动计算仅适用于日本线路）
+
 ## 下载
 
 从 [Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases) 下载 `VrcStreamServer.exe` 并运行即可（无需安装，Windows 10/11）。

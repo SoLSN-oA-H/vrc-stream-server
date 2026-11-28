@@ -12,6 +12,17 @@ Stream OBS from your own Windows PC to your friends in VRChat with low latency.
 > 2. **It does not work on lines that can't forward ports** (shared apartment lines, mobile lines / CGNAT, etc.)
 > 3. **Viewers must turn ON "Allow Untrusted URLs"** in VRChat settings. Public instances can't play it
 
+## Features
+
+<img src="docs/screenshot.en.png" width="640" alt="Screenshot">
+
+- **One exe, one button**: no installation. Firewall and router (UPnP) setup is automatic
+- **See your viewers at a glance**: speed, packet loss, country and network (VPN / accelerator guess) for each viewer, plus the bitrate to lower to
+- **Same URL for you and your friends**: add a virtual adapter with one button and watch the internet URL from this PC too
+- **Japanese IPv6 lines (MAP-E) supported**: picks a reachable port automatically on OCN Virtual Connect and similar lines
+- **Viewers in China have watched without a VPN** (as long as the streamer's global IP isn't blocked)
+- **4 languages**: 日本語 / 中文 / English / 한국어. Works outside Japan too (port forwarding is needed in every country; the MAP-E calculation is for Japanese lines only)
+
 ## Download
 
 Get `VrcStreamServer.exe` from [Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases) and run it (no installation, Windows 10/11).
