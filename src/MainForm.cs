@@ -85,9 +85,10 @@ namespace VrcStreamServer
         void BuildUi()
         {
             // ---- 見出し
-            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(10, 8, 10, 0) };
+            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, Padding = new Padding(10, 8, 10, 0) };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             lblState = new Label { Text = L.T("準備中"), AutoSize = true, Font = new Font(Font.FontFamily, 16f, FontStyle.Bold), Margin = new Padding(3, 6, 12, 3) };
@@ -98,7 +99,14 @@ namespace VrcStreamServer
             cboLang.SelectedIndexChanged += (s, e) => OnLanguageChanged();
             btnStart = new Button { Text = L.T("サーバー起動"), AutoSize = true, Enabled = false, Padding = new Padding(18, 8, 18, 8), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold) };
             btnStart.Click += async (s, e) => { if (server == null) await StartServerAsync(); else StopServer(); };
-            head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(cboLang, 2, 0); head.Controls.Add(btnStart, 3, 0);
+            // 作者への支援：押すと Ko-fi（カード・PayPal）と 爱发电（支付宝・微信）を選べる。中文のときは 爱发电 を上に
+            var btnDonate = new Button { Text = L.T("♥ 支援する"), AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3), ForeColor = Color.FromArgb(214, 69, 100), Visible = Donate.Any, FlatStyle = FlatStyle.System };
+            var menu = new ContextMenuStrip();
+            var kofi = new ToolStripMenuItem(L.T("Ko-fi（クレジットカード・PayPal）"), null, (s, e) => Donate.Open(Donate.KoFi)) { Visible = Donate.IsSafe(Donate.KoFi) };
+            var afd = new ToolStripMenuItem(L.T("爱发电（支付宝・微信支付）"), null, (s, e) => Donate.Open(Donate.Afdian)) { Visible = Donate.IsSafe(Donate.Afdian) };
+            if (L.Lang == "zh") menu.Items.AddRange(new ToolStripItem[] { afd, kofi }); else menu.Items.AddRange(new ToolStripItem[] { kofi, afd });
+            btnDonate.Click += (s, e) => menu.Show(btnDonate, new Point(0, btnDonate.Height));
+            head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(btnDonate, 2, 0); head.Controls.Add(cboLang, 3, 0); head.Controls.Add(btnStart, 4, 0);
 
             lblHealth = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(16, 8, 10, 0), Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), Text = "" };
             lblHealth.Resize += (s, e) => FitHealth();

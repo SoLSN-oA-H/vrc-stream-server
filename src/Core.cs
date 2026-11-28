@@ -471,6 +471,23 @@ namespace VrcStreamServer
 
     // Windows の実行ファイルは、必ずシステムフォルダのものをフルパスで使う。
     // 名前だけで起動すると、exe と同じフォルダ（ダウンロードフォルダなど）に置かれた同名の偽物が、管理者権限で動くおそれがあるため
+    // 作者への支援（寄付）のページ。空ならボタンを出さない
+    public static class Donate
+    {
+        public const string KoFi = "";     // 例：https://ko-fi.com/xxxx
+        public const string Afdian = "";   // 例：https://afdian.com/a/xxxx
+        public static bool Any => IsSafe(KoFi) || IsSafe(Afdian);
+        // https の決まったサイトだけ開く（ほかのものを開かないように）
+        public static bool IsSafe(string url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
+            (u.Host == "ko-fi.com" || u.Host == "afdian.com" || u.Host == "www.afdian.com" || u.Host == "afdian.net" || u.Host == "ifdian.net");
+        public static void Open(string url)
+        {
+            if (!IsSafe(url)) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+    }
+
     public static class SysExe
     {
         // PowerShell に渡すスクリプトの先頭に付ける：モジュールは Windows の標準の場所からだけ読む（ユーザーのフォルダに置かれた偽物を使わない）
