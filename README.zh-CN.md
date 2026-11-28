@@ -1,8 +1,16 @@
+<img src="docs/icon.png" width="96" align="right" alt="">
+
 # VRC Stream Server
 
 [日本語](README.md) | [English](README.en.md) | **中文（简体）** | [한국어](README.ko.md)
 
 从自己的 Windows 电脑，以低延迟把 OBS 直播送到 VRChat 里的朋友那里。
+
+> [!IMPORTANT]
+> ### ⚠ 使用前请务必阅读
+> 1. **必须在路由器上做端口转发。** 不做的话，任何人都无法通过互联网观看（观看者不需要做任何设置）
+> 2. **无法端口转发的网络无法使用**（公寓共享网络、移动网络 / CGNAT 等）
+> 3. **观看者需要在 VRChat 设置中打开「Allow Untrusted URLs」**。Public 房间无法播放
 
 ## 下载
 
@@ -18,8 +26,6 @@
 
 ## 重要事项
 
-- **需要在路由器上做端口转发**（只有直播的人需要，观看者不需要）。无法端口转发的网络（CGNAT 等）无法使用
-- **观看者需要在 VRChat 设置中打开「Allow Untrusted URLs」**。请在 Friends+ 或 Invite 房间中使用（Public 房间无法播放）
 - **上行带宽 ＞ 码率 × 观看人数**，否则所有人都会卡住
 - **视频请使用 H.264**（在 OBS 中选择 H.264 编码器）。使用 H.265（HEVC）或 AV1 时，可能出现能听到声音但画面全黑的情况
 - OBS 其他推荐设置：CBR、关键帧间隔 1 秒、B 帧 0

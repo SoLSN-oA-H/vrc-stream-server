@@ -1,8 +1,16 @@
+<img src="docs/icon.png" width="96" align="right" alt="">
+
 # VRC Stream Server
 
 [日本語](README.md) | **English** | [中文（简体）](README.zh-CN.md) | [한국어](README.ko.md)
 
 Stream OBS from your own Windows PC to your friends in VRChat with low latency.
+
+> [!IMPORTANT]
+> ### ⚠ Read this before you start
+> 1. **You must set up port forwarding on your router.** Without it, nobody can watch over the internet (viewers don't need to do anything)
+> 2. **It does not work on lines that can't forward ports** (shared apartment lines, mobile lines / CGNAT, etc.)
+> 3. **Viewers must turn ON "Allow Untrusted URLs"** in VRChat settings. Public instances can't play it
 
 ## Download
 
@@ -18,8 +26,6 @@ You're done when the top line shows **"✔ Ready"**. If **"⚠"** appears, follo
 
 ## Important
 
-- **Port forwarding on your router is required** (only for the streamer; viewers need nothing). It won't work on lines that can't forward ports (CGNAT, etc.)
-- **Viewers must turn ON "Allow Untrusted URLs"** in VRChat settings. Use Friends+ or Invite instances (Public instances can't play it)
 - **Keep upload speed > bitrate × number of viewers.** Otherwise everyone stalls
 - **Use H.264 for video** (select an H.264 encoder in OBS). With H.265 (HEVC) or AV1, viewers may hear the audio but see only a black screen
 - Other recommended OBS settings: CBR, keyframe interval 1 s, B-frames 0
