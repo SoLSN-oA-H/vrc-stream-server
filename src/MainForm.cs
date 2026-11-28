@@ -210,7 +210,7 @@ namespace VrcStreamServer
             btnFolder = new Button { Text = L.T("フォルダを開く"), AutoSize = true };
             btnRules.Click += (s, e) => ManageRules();
             btnNewKey.Click += (s, e) => NewKey();
-            btnFolder.Click += (s, e) => Process.Start("explorer.exe", root);
+            btnFolder.Click += (s, e) => Process.Start(SysExe.Explorer, "\"" + root + "\"");
             buttons.Controls.AddRange(new Control[] { btnRules, btnNewKey, btnFolder });
             more.Controls.Add(buttons, 0, 0);
             more.Controls.Add(new Label { Text = L.F("設定とデータの保存先：{0}", root), AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(3, 4, 3, 6) }, 0, 1);

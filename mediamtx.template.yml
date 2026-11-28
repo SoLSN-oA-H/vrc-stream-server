@@ -511,7 +511,8 @@ pathDefaults:
   # readers connected and this amount of time has passed.
   sourceOnDemandCloseAfter: 10s
   # Maximum number of readers. Zero means no limit.
-  maxReaders: 0
+  # VRC Stream Server: cap readers so nobody can exhaust the upload by opening hundreds of connections.
+  maxReaders: 50
   # SRT encryption passphrase required to read from this path.
   srtReadPassphrase:
   # Use absolute timestamp of frames, instead of replacing them with the current time.

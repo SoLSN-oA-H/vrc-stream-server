@@ -298,7 +298,7 @@ namespace VrcStreamServer
             if (globalIp != null && !IPAddress.TryParse(globalIp, out _)) { error = L.T("グローバル IP が不正です"); return false; }
             try
             {
-                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
+                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
                     { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
                 p.WaitForExit();
                 if (p.ExitCode == 3) { error = L.T("対象が仮想アダプターではないため中止しました"); return false; }
@@ -343,7 +343,7 @@ namespace VrcStreamServer
             if (lb == null) return 20;
             if (globalIp != null && IPAddress.TryParse(globalIp, out _))
             {
-                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
+                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
                     { UseShellExecute = false, CreateNoWindow = true });
                 p.WaitForExit();
             }
@@ -374,7 +374,7 @@ namespace VrcStreamServer
             var result = new Dictionary<string, double[]>();
             try
             {
-                var psi = new ProcessStartInfo("netsh.exe", "wlan show interfaces")
+                var psi = new ProcessStartInfo(SysExe.Netsh, "wlan show interfaces")
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.Default };
                 string text;
                 using (var p = Process.Start(psi)) { text = p.StandardOutput.ReadToEnd(); p.WaitForExit(5000); }
@@ -434,6 +434,16 @@ namespace VrcStreamServer
         }
     }
 
+    // Windows の実行ファイルは、必ずシステムフォルダのものをフルパスで使う。
+    // 名前だけで起動すると、exe と同じフォルダ（ダウンロードフォルダなど）に置かれた同名の偽物が、管理者権限で動くおそれがあるため
+    public static class SysExe
+    {
+        static readonly string Sys = Environment.SystemDirectory;
+        public static readonly string PowerShell = Path.Combine(Sys, "WindowsPowerShell", "v1.0", "powershell.exe");
+        public static readonly string Netsh = Path.Combine(Sys, "netsh.exe");
+        public static readonly string Explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+    }
+
     public static class Firewall
     {
         public const string Prefix = "VRC Stream Server";
@@ -454,7 +464,7 @@ namespace VrcStreamServer
                 "                     Action = [string]$_.Action; Proto = [string]$pf.Protocol; Port = [string]($pf.LocalPort -join ',');" +
                 "                     Active = [string]($act -contains $_.Name); Profile = [string]$_.Profile } });" +
                 "ConvertTo-Json -InputObject $a -Compress";
-            var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
+            var psi = new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
             using (var p = Process.Start(psi))
             {
@@ -495,7 +505,7 @@ namespace VrcStreamServer
                             $"(Get-NetConnectionProfile -InterfaceAlias {Q(adapterName)} -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory";
             try
             {
-                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
+                var psi = new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
                 using (var p = Process.Start(psi))
                 {
@@ -536,7 +546,7 @@ namespace VrcStreamServer
             sb.Append($"}} catch {{ ($_ | Out-String) | Out-File -Encoding utf8 {Q(logPath)}; exit 1 }}");
             try
             {
-                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(sb.ToString()))
+                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(sb.ToString()))
                     { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
                 p.WaitForExit();
                 // 環境によっては規則を作れていても New-NetFirewallRule がエラーを返すため、実際の規則で判定する
