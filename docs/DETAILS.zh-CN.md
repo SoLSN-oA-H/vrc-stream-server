@@ -79,7 +79,7 @@ VRChat 视频播放器的 URL 对房间里的所有人是共用的，所以自�
 - 每 5 分钟检查公网 IP，变化时更新 URL 和地址
 - 关闭时移除地址。在规则管理中也会显示为「本机用的地址」
 
-添加虚拟网卡（仅第一次，手动）：Win + R →「hdwwiz」→「安装我手动从列表选择的硬件（高级）」→「网络适配器」→ 厂商「Microsoft」→「Microsoft KM-TEST Loopback Adapter」。不需要时从设备管理器中删除。
+添加虚拟网卡（仅第一次）：在「网络」标签页点击「添加虚拟网卡」（会出现 1 次 UAC）。使用 Windows 自带的组件，无需下载。不成功时可手动添加：Win + R →「hdwwiz」→「安装我手动从列表选择的硬件（高级）」→「网络适配器」→ 厂商「Microsoft」→「Microsoft KM-TEST Loopback Adapter」。不需要时从设备管理器中删除。
 
 注意：
 - 把公网 IP 设置到真实的有线／Wi-Fi 网卡上，Windows 会关闭该网卡的 DHCP，导致断网。程序只会设置到虚拟网卡

@@ -40,6 +40,7 @@ namespace VrcStreamServer
         Label lblAdvice;
         CheckBox chkSelf;
         Label lblSelf;
+        Button btnAddLoopback;
         TabControl tabs;
         TabPage tabHome, tabNet, tabMore;
         System.Windows.Forms.Timer timer;
@@ -165,6 +166,9 @@ namespace VrcStreamServer
             tSelf.Controls.Add(chkSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(chkSelf, 3); tSelf.RowCount++;
             lblSelf = new Label { Text = "", AutoSize = true, MaximumSize = new Size(700, 0), Margin = new Padding(22, 2, 3, 6) };
             tSelf.Controls.Add(lblSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(lblSelf, 3); tSelf.RowCount++;
+            btnAddLoopback = new Button { Text = L.T("仮想アダプターを追加する"), AutoSize = true, Visible = false, Margin = new Padding(22, 0, 3, 6) };
+            btnAddLoopback.Click += async (s, e) => await AddLoopbackAsync();
+            tSelf.Controls.Add(btnAddLoopback, 0, tSelf.RowCount); tSelf.SetColumnSpan(btnAddLoopback, 3); tSelf.RowCount++;
             txtUrlLan = AddCopyRow(tSelf, L.T("同じ LAN 内"));
             netCol.Controls.Add(gSelf);
 
@@ -232,7 +236,6 @@ namespace VrcStreamServer
             else if (server == null) { text = L.T("「サーバー起動」を押してください"); color = Color.DimGray; }
             else if (lblAdvice.ForeColor == Bad) { text = L.T("⚠ 取りこぼしている人がいます。OBS のビットレートを下げてください"); color = Bad; }
             else if (lblFirewall.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ファイアウォールが設定されていません")); color = Bad; }
-            else if (lblUpnp.ForeColor == Bad || (lblUpnp.ForeColor == Warn && reachAt == null)) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ルーターのポート開放ができていない可能性があります")); color = Warn; }
             else if (settings?.SelfGlobal == true && lblSelf.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("この PC から見る設定に問題があります")); color = Warn; }
             else if (server != null && videoCodec != null && videoCodec != "H264") { text = L.F("ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）", videoCodec == "H265" ? "H.265 (HEVC)" : videoCodec); color = Warn; }
             else if (reachAt != null) { text = L.T("✔ 準備OK：URL を VRChat に貼れば見られます"); color = Ok; }
@@ -524,7 +527,7 @@ namespace VrcStreamServer
             int port = settings.RtspPort; string lan = net?.LanIp;
             if (reachAt != null) { lblReach.Text = L.F("届いている（{0:HH:mm:ss} に {1} から接続あり）", reachAt, reachFrom); lblReach.ForeColor = Ok; }
             else if (server == null) { lblReach.Text = L.T("サーバー起動中に外から接続があると、ここに表示します"); lblReach.ForeColor = SystemColors.ControlText; }
-            else { lblReach.Text = L.T("まだ確認できていない（外から接続があると表示します。ポートチェックのサイトでも確認できます）"); lblReach.ForeColor = Warn; }
+            else { lblReach.Text = L.T("まだ確認できていない（外から接続があると表示します。ポートチェックのサイトでも確認できます）"); lblReach.ForeColor = SystemColors.ControlText; }
 
             switch (upnpMode)
             {
@@ -534,11 +537,11 @@ namespace VrcStreamServer
                     lblUpnp.Text = L.T("成功（") + upnpDetail + L.T("）"); lblUpnp.ForeColor = Ok; break;
                 case UpnpMode.Manual:
                     if (reachAt != null) { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターでの開放は済んでいます", net?.AdapterName); lblUpnp.ForeColor = Ok; }
-                    else { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターで TCP {1} → {2}:{3} を開放してください", net?.AdapterName, port, lan, port); lblUpnp.ForeColor = Warn; }
+                    else { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターで TCP {1} → {2}:{3} を開放しておいてください（済んでいればそのままで大丈夫）", net?.AdapterName, port, lan, port); lblUpnp.ForeColor = SystemColors.ControlText; }
                     break;
                 case UpnpMode.Failed:
                     if (reachAt != null) { lblUpnp.Text = L.F("失敗（{0}）。ただし外から届いているので問題ありません", upnpDetail); lblUpnp.ForeColor = Ok; }
-                    else { lblUpnp.Text = L.F("失敗（{0}）。ルーターで TCP {1} → {2}:{3} を手動で開放してください", upnpDetail, port, lan, port); lblUpnp.ForeColor = Bad; }
+                    else { lblUpnp.Text = L.F("自動ではできませんでした（{0}）。ルーターで TCP {1} → {2}:{3} を手動で開放しておいてください（済んでいればそのままで大丈夫）", upnpDetail, port, lan, port); lblUpnp.ForeColor = SystemColors.ControlText; }
                     break;
             }
         }
@@ -692,6 +695,23 @@ namespace VrcStreamServer
             }
         }
 
+        // 仮想アダプター（Microsoft KM-TEST Loopback Adapter）を追加し、今のグローバル IP も付ける（UAC 1 回）
+        async Task AddLoopbackAsync()
+        {
+            if (selfBusy) return;
+            selfBusy = true; btnAddLoopback.Enabled = false;
+            try
+            {
+                lblSelf.Text = L.T("仮想アダプターを追加しています（UAC が出たら「はい」）..."); lblSelf.ForeColor = SystemColors.ControlText;
+                string err = null, g = net?.GlobalIp;
+                bool ok = await Task.Run(() => SelfAccess.AddAdapterElevated(g, out err));
+                Log(ok ? L.T("仮想アダプターを追加しました") : L.T("仮想アダプターを追加できませんでした：") + err);
+                if (!ok) { lblSelf.Text = L.T("仮想アダプターを追加できませんでした：") + err; lblSelf.ForeColor = Bad; return; }
+            }
+            finally { selfBusy = false; btnAddLoopback.Enabled = true; }
+            await EnsureSelfAccessAsync(server != null);
+        }
+
         // 仮想アダプターに今のグローバル IP が付いているかを確かめ、allowUac なら足りない分を設定する
         async Task EnsureSelfAccessAsync(bool allowUac)
         {
@@ -701,6 +721,7 @@ namespace VrcStreamServer
             {
                 var lb = await Task.Run(() => SelfAccess.Find());
                 string g = net?.GlobalIp;
+                btnAddLoopback.Visible = lb == null && settings.SelfGlobal;
                 if (!settings.SelfGlobal)
                 {
                     lblSelf.Text = L.T("オフ：この PC では「同じ LAN 内」の URL を使ってください");
@@ -708,7 +729,7 @@ namespace VrcStreamServer
                 }
                 if (lb == null)
                 {
-                    lblSelf.Text = L.T("仮想アダプターがないため使えません。追加方法：Windows キー + R →「hdwwiz」→ 手動で選択 → ネットワーク アダプター → Microsoft →「Microsoft KM-TEST Loopback Adapter」。追加したらアプリを起動し直してください");
+                    lblSelf.Text = L.T("この PC から見るには、仮想アダプターが必要です。下の「仮想アダプターを追加する」を押してください（UAC が 1 回出ます）");
                     lblSelf.ForeColor = Warn; return;
                 }
                 if (g == null) { lblSelf.Text = L.T("グローバル IP が分からないため、まだ設定できません"); lblSelf.ForeColor = Warn; return; }

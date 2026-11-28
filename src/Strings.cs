@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 
@@ -260,8 +260,17 @@ namespace VrcStreamServer
             ["⚠ 取りこぼしている人がいます。OBS のビットレートを下げてください"] = new[] { "⚠ 有人在丢帧。请降低 OBS 的码率", "⚠ Someone is dropping frames. Lower the OBS bitrate", "⚠ 프레임이 누락되는 사람이 있습니다. OBS 비트레이트를 낮추세요" },
             ["⚠ {0}（「ネットワーク」タブを確認してください）"] = new[] { "⚠ {0}（请查看「网络」标签页）", "⚠ {0} (see the \"Network\" tab)", "⚠ {0}('네트워크' 탭을 확인하세요)" },
             ["ファイアウォールが設定されていません"] = new[] { "防火墙未设置", "The firewall is not set up", "방화벽이 설정되지 않았습니다" },
+            ["使わない（{0} は既定の経路ではないため）。ルーターで TCP {1} → {2}:{3} を開放しておいてください（済んでいればそのままで大丈夫）"] = new[] { "不使用（{0} 不是默认路由）。请在路由器上开放 TCP {1} → {2}:{3}（已经开放的话无需处理）", "Not used ({0} is not the default route). Forward TCP {1} → {2}:{3} on your router (if already done, you're fine)", "사용 안 함 ({0}은(는) 기본 경로가 아님). 공유기에서 TCP {1} → {2}:{3}을(를) 포워딩해 두세요 (이미 했다면 그대로 괜찮습니다)" },
+            ["自動ではできませんでした（{0}）。ルーターで TCP {1} → {2}:{3} を手動で開放しておいてください（済んでいればそのままで大丈夫）"] = new[] { "无法自动设置（{0}）。请在路由器上手动开放 TCP {1} → {2}:{3}（已经开放的话无需处理）", "Could not set it up automatically ({0}). Forward TCP {1} → {2}:{3} on your router manually (if already done, you're fine)", "자동으로 설정하지 못했습니다 ({0}). 공유기에서 TCP {1} → {2}:{3}을(를) 직접 포워딩해 두세요 (이미 했다면 그대로 괜찮습니다)" },
             ["ルーターのポート開放ができていない可能性があります"] = new[] { "路由器可能还没有开放端口", "Port forwarding on the router may not be set up", "라우터 포트 개방이 안 되어 있을 수 있습니다" },
             ["ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）"] = new[] { "ℹ 视频为 {0}。部分观看者的电脑可能只有声音、画面全黑（最稳妥的是 H.264）", "ℹ Video is {0}. On some viewers' PCs there may be audio but a black screen (H.264 is the safe choice)", "ℹ 영상이 {0}입니다. 시청자 PC에 따라 소리만 나오고 화면이 검게 나올 수 있습니다 (확실한 것은 H.264)" },
+            ["この PC から見るには、仮想アダプターが必要です。下の「仮想アダプターを追加する」を押してください（UAC が 1 回出ます）"] = new[] { "要在本机观看，需要虚拟网卡。请点击下方的「添加虚拟网卡」（会出现 1 次 UAC）", "To watch on this PC, a virtual adapter is needed. Click \"Add virtual adapter\" below (one UAC prompt)", "이 PC에서 보려면 가상 어댑터가 필요합니다. 아래의 「가상 어댑터 추가」를 누르세요 (UAC가 1번 뜹니다)" },
+            ["仮想アダプターを追加する"] = new[] { "添加虚拟网卡", "Add virtual adapter", "가상 어댑터 추가" },
+            ["仮想アダプターを追加しています（UAC が出たら「はい」）..."] = new[] { "正在添加虚拟网卡（出现 UAC 时请点「是」）...", "Adding the virtual adapter (click \"Yes\" on the UAC prompt)...", "가상 어댑터를 추가하는 중 (UAC가 뜨면 「예」)..." },
+            ["仮想アダプターを追加しました"] = new[] { "已添加虚拟网卡", "Added the virtual adapter", "가상 어댑터를 추가했습니다" },
+            ["仮想アダプターを追加できませんでした："] = new[] { "无法添加虚拟网卡：", "Could not add the virtual adapter: ", "가상 어댑터를 추가하지 못했습니다: " },
+            ["仮想アダプターの追加に失敗しました（コード {0}）"] = new[] { "添加虚拟网卡失败（代码 {0}）", "Failed to add the virtual adapter (code {0})", "가상 어댑터 추가에 실패했습니다 (코드 {0})" },
+            ["追加しましたが、仮想アダプターが見つかりません"] = new[] { "已添加，但找不到虚拟网卡", "Added, but the virtual adapter was not found", "추가했지만 가상 어댑터를 찾을 수 없습니다" },
             ["この PC から見る設定に問題があります"] = new[] { "在本机观看的设置有问题", "There is a problem with watching on this PC", "이 PC에서 보기 설정에 문제가 있습니다" },
             ["✔ 準備OK：URL を VRChat に貼れば見られます"] = new[] { "✔ 准备就绪：把 URL 粘贴到 VRChat 即可观看", "✔ Ready: paste the URL into VRChat to watch", "✔ 준비 완료: URL을 VRChat에 붙여넣으면 볼 수 있습니다" },
             ["✔ 動いています（外から届くかは、外から接続が来ると確認できます）"] = new[] { "✔ 运行中（外部能否连接，要等有外部连接时才能确认）", "✔ Running (reachability is confirmed when a connection arrives from outside)", "✔ 실행 중(외부에서 도달하는지는 외부 접속이 오면 확인할 수 있습니다)" },

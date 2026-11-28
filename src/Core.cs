@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -265,6 +266,18 @@ namespace VrcStreamServer
 
         static string Encode(string s) => Convert.ToBase64String(Encoding.Unicode.GetBytes(s));
 
+        // 仮想アダプターの IPv4 アドレスを globalIp だけにする PowerShell（null ならすべて外す）
+        static string Script(Loopback lb, string globalIp)
+        {
+            var sb = new StringBuilder("$ErrorActionPreference = 'Stop';");
+            // 念のため、実行時にも対象が仮想アダプターであることを確かめる
+            sb.Append($"$a = Get-NetAdapter -InterfaceIndex {lb.Index}; if ($a.InterfaceDescription -notlike '*KM-TEST Loopback*') {{ exit 3 }};");
+            sb.Append($"Get-NetIPAddress -InterfaceIndex {lb.Index} -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {{ $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -ne '{globalIp}' }} | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue;");
+            if (globalIp != null)
+                sb.Append($"if (-not (Get-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -ErrorAction SilentlyContinue)) {{ New-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -PrefixLength 32 -SkipAsSource $false | Out-Null }};");
+            return sb.ToString();
+        }
+
         // 仮想アダプターの IPv4 アドレスを、globalIp だけにする（null ならすべて外す）。UAC が 1 回出る
         public static bool ApplyElevated(string globalIp, out string error)
         {
@@ -272,15 +285,9 @@ namespace VrcStreamServer
             var lb = Find();
             if (lb == null) { error = L.T("仮想アダプター（Microsoft KM-TEST Loopback Adapter）がありません"); return false; }
             if (globalIp != null && !IPAddress.TryParse(globalIp, out _)) { error = L.T("グローバル IP が不正です"); return false; }
-            var sb = new StringBuilder("$ErrorActionPreference = 'Stop';");
-            // 念のため、実行時にも対象が仮想アダプターであることを確かめる
-            sb.Append($"$a = Get-NetAdapter -InterfaceIndex {lb.Index}; if ($a.InterfaceDescription -notlike '*KM-TEST Loopback*') {{ exit 3 }};");
-            sb.Append($"Get-NetIPAddress -InterfaceIndex {lb.Index} -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {{ $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -ne '{globalIp}' }} | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue;");
-            if (globalIp != null)
-                sb.Append($"if (-not (Get-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -ErrorAction SilentlyContinue)) {{ New-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -PrefixLength 32 -SkipAsSource $false | Out-Null }};");
             try
             {
-                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(sb.ToString()))
+                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
                     { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
                 p.WaitForExit();
                 if (p.ExitCode == 3) { error = L.T("対象が仮想アダプターではないため中止しました"); return false; }
@@ -292,6 +299,44 @@ namespace VrcStreamServer
             }
             catch (System.ComponentModel.Win32Exception) { error = L.T("UAC が拒否されました"); return false; }
             catch (Exception e) { error = e.Message; return false; }
+        }
+
+        // 仮想アダプターを追加し、globalIp があれば住所も付ける。この exe を管理者として起動し直すので UAC は 1 回
+        public static bool AddAdapterElevated(string globalIp, out string error)
+        {
+            error = null;
+            if (globalIp != null && !IPAddress.TryParse(globalIp, out _)) globalIp = null;
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo(System.Windows.Forms.Application.ExecutablePath, "--add-loopback " + (globalIp ?? ""))
+                    { Verb = "runas", UseShellExecute = true });
+                p.WaitForExit();
+                if (p.ExitCode != 0) { error = L.F("仮想アダプターの追加に失敗しました（コード {0}）", p.ExitCode); return false; }
+                for (int i = 0; i < 20; i++) { if (Find() != null) return true; System.Threading.Thread.Sleep(500); }
+                error = L.T("追加しましたが、仮想アダプターが見つかりません"); return false;
+            }
+            catch (System.ComponentModel.Win32Exception) { error = L.T("UAC が拒否されました"); return false; }
+            catch (Exception e) { error = e.Message; return false; }
+        }
+
+        // 管理者として起動された側（--add-loopback）。0 = 成功
+        public static int AddAdapterHelper(string globalIp)
+        {
+            if (Find() == null)
+            {
+                int rc = LoopbackInstaller.Install();
+                if (rc != 0) return rc;
+                for (int i = 0; i < 40 && Find() == null; i++) System.Threading.Thread.Sleep(500);
+            }
+            var lb = Find();
+            if (lb == null) return 20;
+            if (globalIp != null && IPAddress.TryParse(globalIp, out _))
+            {
+                var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
+                    { UseShellExecute = false, CreateNoWindow = true });
+                p.WaitForExit();
+            }
+            return 0;
         }
 
         // この PC から globalIp:port に実際につながるか
@@ -698,6 +743,55 @@ namespace VrcStreamServer
             foreach (Dictionary<string, object> c in (object[])conns["items"])
                 snap.Viewers.Add(((string)c["id"], (string)c["remoteAddr"], Convert.ToDouble(c["outboundBytes"])));
             return snap;
+        }
+    }
+    // ---------------------------------------------------------------- 仮想アダプター（Microsoft KM-TEST Loopback Adapter）の追加
+    // Windows に入っている netloop.inf（*MSLOOP）を、devcon と同じ手順（SetupAPI）で入れる。管理者で実行すること
+    public static class LoopbackInstaller
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct SP_DEVINFO_DATA { public int cbSize; public Guid ClassGuid; public int DevInst; public IntPtr Reserved; }
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid classGuid, IntPtr hwnd);
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool SetupDiCreateDeviceInfoW(IntPtr set, string name, ref Guid classGuid, string desc, IntPtr hwnd, int flags, ref SP_DEVINFO_DATA data);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr set, ref SP_DEVINFO_DATA data, int property, byte[] buffer, int size);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern bool SetupDiCallClassInstaller(int function, IntPtr set, ref SP_DEVINFO_DATA data);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+        [DllImport("newdev.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwnd, string hardwareId, string infPath, int flags, out bool reboot);
+
+        const int DICD_GENERATE_ID = 1, SPDRP_HARDWAREID = 1, DIF_REGISTERDEVICE = 0x19, DIF_REMOVE = 5, INSTALLFLAG_FORCE = 1;
+        const string HwId = "*MSLOOP";
+
+        // 0 = 成功。それ以外はどこで失敗したかのコード
+        public static int Install()
+        {
+            if (Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess) return 11;
+            string inf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF", "netloop.inf");
+            if (!File.Exists(inf)) return 12;
+            var netClass = new Guid("4d36e972-e325-11ce-bfc1-08002be10318");
+            IntPtr set = SetupDiCreateDeviceInfoList(ref netClass, IntPtr.Zero);
+            if (set == new IntPtr(-1)) return 13;
+            try
+            {
+                var data = new SP_DEVINFO_DATA { cbSize = Marshal.SizeOf(typeof(SP_DEVINFO_DATA)) };
+                if (!SetupDiCreateDeviceInfoW(set, "Net", ref netClass, null, IntPtr.Zero, DICD_GENERATE_ID, ref data)) return 14;
+                byte[] id = Encoding.Unicode.GetBytes(HwId + "\0\0");
+                if (!SetupDiSetDeviceRegistryPropertyW(set, ref data, SPDRP_HARDWAREID, id, id.Length)) return 15;
+                if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set, ref data)) return 16;
+                if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, HwId, inf, INSTALLFLAG_FORCE, out _))
+                {
+                    SetupDiCallClassInstaller(DIF_REMOVE, set, ref data);   // 中途半端な機器を残さない
+                    return 17;
+                }
+                return 0;
+            }
+            finally { SetupDiDestroyDeviceInfoList(set); }
         }
     }
 }

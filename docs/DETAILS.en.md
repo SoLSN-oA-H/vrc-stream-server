@@ -79,7 +79,7 @@ So the global IP is assigned to a virtual adapter (Microsoft KM-TEST Loopback Ad
 - Checks the global IP every 5 minutes and updates the URL and address if it changed
 - Removes the address when turned off. It also appears in rule management as "address for this PC"
 
-Adding the virtual adapter (once, by hand): Win + R → `hdwwiz` → "Install the hardware that I manually select from a list (Advanced)" → "Network adapters" → Manufacturer "Microsoft" → "Microsoft KM-TEST Loopback Adapter". Remove it from Device Manager when no longer needed.
+Adding the virtual adapter (once): press "Add virtual adapter" on the **Network** tab (one UAC prompt). It uses a component built into Windows, so nothing is downloaded. If that fails, add it by hand: Win + R → `hdwwiz` → "Install the hardware that I manually select from a list (Advanced)" → "Network adapters" → Manufacturer "Microsoft" → "Microsoft KM-TEST Loopback Adapter". Remove it from Device Manager when no longer needed.
 
 Caveats:
 - Assigning the global IP to a real wired/Wi-Fi adapter makes Windows disable DHCP on it and the internet drops. The app only assigns it to the virtual adapter
