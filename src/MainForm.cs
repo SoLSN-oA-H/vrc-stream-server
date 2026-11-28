@@ -148,7 +148,7 @@ namespace VrcStreamServer
             lvViewers.Columns.Add(L.T("視聴者（接続元）"), 175);
             lvViewers.Columns.Add(L.T("地域"), 175);
             lvViewers.Columns.Add(L.T("回線"), 250);
-            lvViewers.Columns.Add(L.T("速度 Mbps"), 85, HorizontalAlignment.Right);
+            lvViewers.Columns.Add(L.T("速度 Mbps"), 100, HorizontalAlignment.Right);
             lvViewers.Columns.Add(L.T("状態"), 200);
             lvViewers.Resize += (s, e) => FitViewerColumns();
             tStat.Controls.Add(lvViewers, 0, tStat.RowCount); tStat.SetColumnSpan(lvViewers, 3); tStat.RowCount++;
@@ -727,10 +727,16 @@ namespace VrcStreamServer
             if (string.IsNullOrEmpty(g.Isp) && string.IsNullOrEmpty(g.Country)) return L.T("不明");
             var tags = new List<string>();
             if (g.Proxy) tags.Add(L.T("VPN"));
-            else if (g.Hosting) tags.Add(L.T("VPN・加速器の可能性"));
+            else if (g.Hosting || LooksLikeRelay(g.Isp)) tags.Add(L.T("VPN・加速器の可能性"));
             if (g.Mobile) tags.Add(L.T("モバイル"));
             return (tags.Count > 0 ? "[" + string.Join("・", tags) + "] " : "") + g.Isp;
         }
+
+        // 加速器・VPN・クラウドでよく使われる回線の会社（情報サービスがデータセンターと判定しないことがあるため）
+        static readonly string[] RelayIsps = { "zenlayer", "tencent", "alibaba", "aliyun", "huawei cloud", "ucloud", "baidu", "cloudflare", "amazon",
+            "google", "microsoft", "oracle", "akamai", "linode", "digitalocean", "vultr", "choopa", "ovh", "hetzner", "m247", "datacamp", "cdn77",
+            "leaseweb", "psychz", "cogent", "gcore", "g-core", "dmit", "bandwagon", "it7", "kaopu", "ctg server", "pccw global" };
+        static bool LooksLikeRelay(string isp) => !string.IsNullOrEmpty(isp) && RelayIsps.Any(k => isp.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
 
         static string RegionText(IpGeo g)
         {
