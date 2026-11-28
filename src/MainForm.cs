@@ -20,6 +20,7 @@ namespace VrcStreamServer
         string MtxExe => Path.Combine(MtxDir, "mediamtx.exe");
         string ConfigPath => Path.Combine(MtxDir, "mediamtx.yml");
         string SettingsPath => Path.Combine(root, "settings.json");
+        string UpnpRecordPath => Path.Combine(root, "upnp-mapped.txt");
 
         // 状態
         Settings settings;
@@ -424,6 +425,8 @@ namespace VrcStreamServer
                 selfInit = true; chkSelf.Checked = settings.SelfGlobal; selfInit = false;
                 await EnsureSelfAccessAsync(false);
                 StartGlobalIpWatch();
+                // 前回強制終了などで残った UPnP の登録を消す
+                if (File.Exists(UpnpRecordPath)) await Task.Run(() => RemoveUpnpMapping());
             }
             catch (Exception ex)
             {
@@ -615,6 +618,7 @@ namespace VrcStreamServer
                 if (!net.IsDefault) { upnpMode = UpnpMode.Manual; return; }
                 upnpDetail = await Task.Run(() => RunSta(() => Upnp.Map(port, lan)));
                 upnpMode = UpnpMode.Mapped;
+                try { Upnp.SaveRecord(UpnpRecordPath, port, lan); } catch { }
                 Log(L.T("ルーター（UPnP）：") + upnpDetail);
             }
             catch (Exception ex)
@@ -975,6 +979,22 @@ namespace VrcStreamServer
             if (p == null) return;
             stopping = true;
             try { if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
+            RemoveUpnpMapping();
+        }
+
+        // このアプリが登録した UPnP のポート開放を消す（UAC は要らない）。サーバー停止・異常終了・アプリ終了・次回起動時に呼ぶ
+        void RemoveUpnpMapping()
+        {
+            if (!Upnp.LoadRecord(UpnpRecordPath, out int port, out string client)) { try { File.Delete(UpnpRecordPath); } catch { } return; }
+            var t = Task.Run(() => RunSta(() => { Upnp.Remove(port, client); return true; }));
+            bool done = false;
+            try { done = t.Wait(4000) && t.Result; } catch { }   // ルーターが応答しないときに、閉じるのを待たせすぎない
+            if (done)
+            {
+                try { File.Delete(UpnpRecordPath); } catch { }
+                Log(L.F("ルーター（UPnP）：TCP {0} → {1} の登録を消しました", port, client));
+                if (upnpMode == UpnpMode.Mapped) { upnpMode = UpnpMode.NotYet; }
+            }
         }
 
         void OnServerExited(Process p)
@@ -982,6 +1002,7 @@ namespace VrcStreamServer
             if (p != server) return;
             server = null;
             timer.Stop();
+            RemoveUpnpMapping();
             btnStart.Text = L.T("サーバー起動");
             btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = true;
             lvViewers.Items.Clear();

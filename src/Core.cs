@@ -656,13 +656,29 @@ namespace VrcStreamServer
             return $"TCP {port} → {lanIp}:{port}";
         }
 
-        public static void Remove(int port)
+        // client を指定したときは、その宛先への自分の登録だけ消す（同じ LAN の別の PC が登録したものは消さない）
+        public static void Remove(int port, string client = null)
         {
             dynamic col = Collection();
             foreach (dynamic m in col)
             {
-                if ((string)m.Protocol == "TCP" && (int)m.ExternalPort == port && (string)m.Description == Desc) { col.Remove(port, "TCP"); return; }
+                if ((string)m.Protocol == "TCP" && (int)m.ExternalPort == port && (string)m.Description == Desc
+                    && (client == null || (string)m.InternalClient == client)) { col.Remove(port, "TCP"); return; }
             }
+        }
+
+        // 登録したことをファイルに残しておく。アプリが強制終了しても、次に起動したときに消せるように
+        public static void SaveRecord(string path, int port, string client) =>
+            File.WriteAllText(path, port + "\n" + client, new UTF8Encoding(false));
+        public static bool LoadRecord(string path, out int port, out string client)
+        {
+            port = 0; client = null;
+            try
+            {
+                var lines = File.ReadAllText(path).Split('\n');
+                return lines.Length >= 2 && int.TryParse(lines[0].Trim(), out port) && IPAddress.TryParse(client = lines[1].Trim(), out _);
+            }
+            catch { return false; }
         }
     }
 
