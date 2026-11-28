@@ -279,6 +279,7 @@ namespace VrcStreamServer
             ["MediaMTX が壊れています。アプリを起動し直してください"] = new[] { "MediaMTX 已损坏。请重新启动应用", "MediaMTX is damaged. Please restart the app", "MediaMTX가 손상되었습니다. 앱을 다시 시작하세요" },
             ["ルーター（UPnP）：TCP {0} → {1} の登録を消しました"] = new[] { "路由器（UPnP）：已删除 TCP {0} → {1} 的登记", "Router (UPnP): removed TCP {0} → {1}", "공유기 (UPnP): TCP {0} → {1} 등록을 삭제했습니다" },
             ["♥ 支援する"] = new[] { "♥ 支持作者", "♥ Support", "♥ 후원하기" },
+            ["GitHub Sponsors（クレジットカードなど）"] = new[] { "GitHub Sponsors（信用卡等）", "GitHub Sponsors (card, etc.)", "GitHub Sponsors (카드 등)" },
             ["Ko-fi（クレジットカード・PayPal）"] = new[] { "Ko-fi（信用卡・PayPal）", "Ko-fi (card / PayPal)", "Ko-fi (카드・PayPal)" },
             ["爱发电（支付宝・微信支付）"] = new[] { "爱发电（支付宝・微信支付）", "Afdian (Alipay / WeChat Pay)", "爱发电 (Alipay・WeChat Pay)" },
             ["ルーターのポート開放ができていない可能性があります"] = new[] { "路由器可能还没有开放端口", "Port forwarding on the router may not be set up", "라우터 포트 개방이 안 되어 있을 수 있습니다" },

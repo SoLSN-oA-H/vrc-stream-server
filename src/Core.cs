@@ -474,13 +474,15 @@ namespace VrcStreamServer
     // 作者への支援（寄付）のページ。空ならボタンを出さない
     public static class Donate
     {
+        public const string GitHubSponsors = "";   // 承認されたら：https://github.com/sponsors/SoLSN-oA-H
         public const string KoFi = "";     // 例：https://ko-fi.com/xxxx
         public const string Afdian = "";   // 例：https://afdian.com/a/xxxx
-        public static bool Any => IsSafe(KoFi) || IsSafe(Afdian);
+        public static bool Any => All.Length > 0;
+        public static string[] All => new[] { GitHubSponsors, KoFi, Afdian }.Where(IsSafe).ToArray();
         // https の決まったサイトだけ開く（ほかのものを開かないように）
         public static bool IsSafe(string url) =>
             Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
-            (u.Host == "ko-fi.com" || u.Host == "afdian.com" || u.Host == "www.afdian.com" || u.Host == "afdian.net" || u.Host == "ifdian.net");
+            ((u.Host == "github.com" && u.AbsolutePath.StartsWith("/sponsors/")) || u.Host == "ko-fi.com" || u.Host == "afdian.com" || u.Host == "www.afdian.com" || u.Host == "afdian.net" || u.Host == "ifdian.net");
         public static void Open(string url)
         {
             if (!IsSafe(url)) return;

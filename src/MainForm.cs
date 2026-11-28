@@ -104,8 +104,11 @@ namespace VrcStreamServer
             var menu = new ContextMenuStrip();
             var kofi = new ToolStripMenuItem(L.T("Ko-fi（クレジットカード・PayPal）"), null, (s, e) => Donate.Open(Donate.KoFi)) { Visible = Donate.IsSafe(Donate.KoFi) };
             var afd = new ToolStripMenuItem(L.T("爱发电（支付宝・微信支付）"), null, (s, e) => Donate.Open(Donate.Afdian)) { Visible = Donate.IsSafe(Donate.Afdian) };
+            var gh = new ToolStripMenuItem(L.T("GitHub Sponsors（クレジットカードなど）"), null, (s, e) => Donate.Open(Donate.GitHubSponsors)) { Visible = Donate.IsSafe(Donate.GitHubSponsors) };
+            menu.Items.Add(gh);
             if (L.Lang == "zh") menu.Items.AddRange(new ToolStripItem[] { afd, kofi }); else menu.Items.AddRange(new ToolStripItem[] { kofi, afd });
-            btnDonate.Click += (s, e) => menu.Show(btnDonate, new Point(0, btnDonate.Height));
+            // 支援先が 1 つだけなら、メニューを出さずにそのまま開く
+            btnDonate.Click += (s, e) => { if (Donate.All.Length == 1) Donate.Open(Donate.All[0]); else menu.Show(btnDonate, new Point(0, btnDonate.Height)); };
             head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(btnDonate, 2, 0); head.Controls.Add(cboLang, 3, 0); head.Controls.Add(btnStart, 4, 0);
 
             lblHealth = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(16, 8, 10, 0), Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), Text = "" };
