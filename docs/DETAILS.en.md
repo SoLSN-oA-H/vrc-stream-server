@@ -20,7 +20,7 @@ OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ friends' VRChat video
    3. **③ Paste the URL into a VRChat video player** (viewers must turn ON "Allow Untrusted URLs"; use Friends+ or Invite instances)
 4. You are done when the line at the top shows "✔ Ready". If "⚠" appears, follow its instructions (usually checked on the **Network** tab)
 
-- "Viewers" shows each viewer's speed and whether they are dropping frames. If someone is, "OBS suggestion" shows the bitrate to lower to
+- "Viewers" shows each viewer's region, network (guessing VPNs and game accelerators), speed, and whether they have packet loss. Region and network are looked up by sending the viewer's IP to ip-api.com. If someone has packet loss, "OBS suggestion" shows the bitrate to lower to
 - Closing the app also stops the server
 - Settings and data are stored in `%LOCALAPPDATA%\VrcStreamServer` (`settings.json` contains a password; do not share it)
 - To change the URL, use "Regenerate key" on the **Details** tab

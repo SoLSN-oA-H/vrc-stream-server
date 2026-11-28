@@ -717,6 +717,62 @@ namespace VrcStreamServer
     }
 
     // ---------------------------------------------------------------- MediaMTX の API
+    // ---------------------------------------------------------------- 視聴者の IP から国・回線を調べる（ip-api.com、非商用は無料）
+    // 同じ IP は一度だけ調べる。失敗したら 1 分待つ。プライベート IP やこの PC は調べない
+    public class IpGeo { public string Country, Region, City, Isp; public bool Mobile, Proxy, Hosting; }
+
+    public static class GeoLookup
+    {
+        static readonly Dictionary<string, IpGeo> cache = new Dictionary<string, IpGeo>();
+        static readonly HashSet<string> pending = new HashSet<string>();
+        static DateTime nextAllowed = DateTime.MinValue;
+
+        public static IpGeo Get(string ip) { lock (cache) return cache.TryGetValue(ip, out var g) ? g : null; }
+        public static void Clear() { lock (cache) cache.Clear(); }
+
+        static string ApiLang() => L.Lang == "ja" ? "ja" : L.Lang == "zh" ? "zh-CN" : "en";
+
+        public static void Request(IEnumerable<string> ips, Action done)
+        {
+            List<string> need;
+            lock (cache)
+            {
+                if (DateTime.UtcNow < nextAllowed) return;
+                need = ips.Distinct().Where(ip => !cache.ContainsKey(ip) && !pending.Contains(ip)
+                    && IPAddress.TryParse(ip, out var a) && a.AddressFamily == AddressFamily.InterNetwork && !NetInfo.IsPrivate(a)).Take(100).ToList();
+                if (need.Count == 0) return;
+                foreach (var ip in need) pending.Add(ip);
+            }
+            string lang = ApiLang();
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("http://ip-api.com/batch?fields=status,country,regionName,city,isp,mobile,proxy,hosting,query&lang=" + lang);
+                    req.Method = "POST"; req.ContentType = "application/json"; req.Timeout = 8000; req.UserAgent = "VrcStreamServer";
+                    var body = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(need));
+                    using (var st = req.GetRequestStream()) st.Write(body, 0, body.Length);
+                    string text;
+                    using (var res = req.GetResponse()) using (var rd = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) text = rd.ReadToEnd();
+                    var arr = (object[])new JavaScriptSerializer().DeserializeObject(text);
+                    lock (cache)
+                    {
+                        foreach (Dictionary<string, object> d in arr)
+                        {
+                            string ip = d.TryGetValue("query", out var q) ? q as string : null;
+                            if (ip == null || !(d.TryGetValue("status", out var stt) && (stt as string) == "success")) { if (ip != null) cache[ip] = new IpGeo(); continue; }
+                            string S(string k) => d.TryGetValue(k, out var v) ? v as string ?? "" : "";
+                            bool B(string k) => d.TryGetValue(k, out var v) && v is bool b && b;
+                            cache[ip] = new IpGeo { Country = S("country"), Region = S("regionName"), City = S("city"), Isp = S("isp"), Mobile = B("mobile"), Proxy = B("proxy"), Hosting = B("hosting") };
+                        }
+                    }
+                }
+                catch { lock (cache) nextAllowed = DateTime.UtcNow.AddMinutes(1); }
+                finally { lock (cache) foreach (var ip in need) pending.Remove(ip); done?.Invoke(); }
+            });
+        }
+    }
+
     public class StatusSnapshot
     {
         public bool Online;

@@ -133,9 +133,12 @@ namespace VrcStreamServer
 
             var gStat = Group(L.T("見ている人"), out var tStat);
             lvViewers = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, MinimumSize = new Size(0, 70), Dock = DockStyle.Fill };
-            lvViewers.Columns.Add(L.T("視聴者（接続元）"), 240);
-            lvViewers.Columns.Add(L.T("送信 Mbps"), 120, HorizontalAlignment.Right);
-            lvViewers.Columns.Add(L.T("状態"), 260);
+            lvViewers.Columns.Add(L.T("視聴者（接続元）"), 175);
+            lvViewers.Columns.Add(L.T("地域"), 175);
+            lvViewers.Columns.Add(L.T("回線"), 250);
+            lvViewers.Columns.Add(L.T("速度 Mbps"), 85, HorizontalAlignment.Right);
+            lvViewers.Columns.Add(L.T("状態"), 200);
+            lvViewers.Resize += (s, e) => FitViewerColumns();
             tStat.Controls.Add(lvViewers, 0, tStat.RowCount); tStat.SetColumnSpan(lvViewers, 3); tStat.RowCount++;
             lblTotal = AddValueRow(tStat, L.T("送信合計"), "---");
             lblAdvice = AddValueRow(tStat, L.T("OBS の目安"), "---");
@@ -250,6 +253,7 @@ namespace VrcStreamServer
 
             if (!ready) { SetState(L.T("準備中"), Color.DimGray); lblProgress.Text = progress; UpdateHealth(); return; }
             mape = MapE.Detect(net?.Ipv6);   // 回線名を新しい言語で作り直す
+            GeoLookup.Clear();
             PopulateNetworks();
             RefreshInfo();
             selfInit = true; chkSelf.Checked = settings.SelfGlobal; selfInit = false;
@@ -269,7 +273,7 @@ namespace VrcStreamServer
             string text; Color color;
             if (!ready) { text = L.T("準備中"); color = Color.DimGray; }
             else if (server == null) { text = L.T("「サーバー起動」を押してください"); color = Color.DimGray; }
-            else if (lblAdvice.ForeColor == Bad) { text = L.T("⚠ 取りこぼしている人がいます。OBS のビットレートを下げてください"); color = Bad; }
+            else if (lblAdvice.ForeColor == Bad) { text = L.T("⚠ パケットロスしている人がいます。OBS のビットレートを下げてください"); color = Bad; }
             else if (lblFirewall.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ファイアウォールが設定されていません")); color = Bad; }
             else if (settings?.SelfGlobal == true && lblSelf.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("この PC から見る設定に問題があります")); color = Warn; }
             else if (server != null && videoCodec != null && videoCodec != "H264") { text = L.F("ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）", videoCodec == "H265" ? "H.265 (HEVC)" : videoCodec); color = Warn; }
@@ -660,6 +664,8 @@ namespace VrcStreamServer
 
         // ================================================================ 視聴者ごとの取りこぼし（MediaMTX のログから判定）
         readonly Dictionary<string, double> rateAvg = new Dictionary<string, double>();
+        readonly Dictionary<string, int> behindCount = new Dictionary<string, int>();
+        double inAvg;   // OBS からの入力の、ならした速度
         readonly Dictionary<string, string> sessionAddr = new Dictionary<string, string>();          // セッション ID → 接続元
         readonly Dictionary<string, List<(DateTime At, int Frames)>> drops = new Dictionary<string, List<(DateTime, int)>>();
         readonly object dropLock = new object();
@@ -690,6 +696,35 @@ namespace VrcStreamServer
                     drops.Remove(gone);
                 }
             }
+        }
+
+        // 一覧の最後の列（状態）を、残りの幅いっぱいにする
+        void FitViewerColumns()
+        {
+            if (lvViewers == null || lvViewers.Columns.Count < 5) return;
+            int used = 0;
+            for (int i = 0; i < 4; i++) used += lvViewers.Columns[i].Width;
+            int w = lvViewers.ClientSize.Width - used - 4;
+            if (w > 120) lvViewers.Columns[4].Width = w;
+        }
+
+        // 回線の種類（VPN・データセンター・モバイル）を IP から推定した説明
+        static string LineText(IpGeo g)
+        {
+            if (g == null) return L.T("確認中...");
+            if (string.IsNullOrEmpty(g.Isp) && string.IsNullOrEmpty(g.Country)) return L.T("不明");
+            var tags = new List<string>();
+            if (g.Proxy) tags.Add(L.T("VPN"));
+            else if (g.Hosting) tags.Add(L.T("VPN・加速器の可能性"));
+            if (g.Mobile) tags.Add(L.T("モバイル"));
+            return (tags.Count > 0 ? "[" + string.Join("・", tags) + "] " : "") + g.Isp;
+        }
+
+        static string RegionText(IpGeo g)
+        {
+            if (g == null) return "";
+            var parts = new[] { g.Country, g.Region }.Where(x => !string.IsNullOrEmpty(x)).Distinct();
+            return string.Join(" ", parts);
         }
 
         // 直近 6 秒の取りこぼし（フレーム/秒）
@@ -1024,8 +1059,12 @@ namespace VrcStreamServer
             }
 
             var prevOut = prevSnap?.Viewers.ToDictionary(v => v.Id, v => v.OutBytes) ?? new Dictionary<string, double>();
+            if (inMbps != null) inAvg = inAvg <= 0 ? inMbps.Value : inAvg * 0.7 + inMbps.Value * 0.3;
+            if (!s.Online) inAvg = 0;
             double total = 0;
             double? limitMbps = null; string limitWho = null;
+            var ips = new List<string>();
+            int top = lvViewers.Items.Count > 0 ? lvViewers.TopItem?.Index ?? 0 : 0;
             lvViewers.BeginUpdate();
             lvViewers.Items.Clear();
             foreach (var v in s.Viewers)
@@ -1036,19 +1075,32 @@ namespace VrcStreamServer
                     total += m.Value;
                     rateAvg[v.Id] = rateAvg.TryGetValue(v.Id, out var ra) ? ra * 0.7 + m.Value * 0.3 : m.Value;   // ならした速度
                 }
+                // 配信の速さに追いついていない状態が 2 回続いたら、MediaMTX が捨て始める前でも知らせる
+                bool behind = inAvg > 0.3 && rateAvg.TryGetValue(v.Id, out var av) && av < inAvg * 0.85;
+                behindCount[v.Id] = behind ? (behindCount.TryGetValue(v.Id, out var bc) ? bc + 1 : 1) : 0;
                 bool self = IsSelfAddr(v.Addr);
                 double fps = DropRate(v.Addr);
-                string state = fps > 0 ? L.F("取りこぼし中（約 {0:0} フレーム/秒）", fps) : L.T("正常");
-                var it = new ListViewItem(new[] { self ? L.F("この PC（自分） {0}", v.Addr) : v.Addr, Fmt(m), state });
-                if (fps > 0)
+                bool lossy = fps > 0 || behindCount[v.Id] >= 2;
+                rateAvg.TryGetValue(v.Id, out var vavg);
+                int pct = inAvg > 0 ? (int)Math.Min(100, Math.Round(vavg / inAvg * 100)) : 0;
+                string state = lossy ? L.F("パケットロス（届いているのは約 {0}%）", pct) : L.T("正常");
+                int colon = v.Addr.LastIndexOf(':');
+                string ip = (colon > 0 ? v.Addr.Substring(0, colon) : v.Addr).Trim('[', ']');
+                var g = self ? null : GeoLookup.Get(ip);
+                if (!self && g == null) ips.Add(ip);
+                var it = new ListViewItem(new[] { self ? L.F("この PC（自分） {0}", v.Addr) : v.Addr, self ? "" : RegionText(g), self ? "" : LineText(g), Fmt(m), state });
+                if (lossy)
                 {
                     it.ForeColor = Bad;
-                    if (rateAvg.TryGetValue(v.Id, out var avg) && (limitMbps == null || avg < limitMbps)) { limitMbps = avg; limitWho = v.Addr; }
+                    if (limitMbps == null || vavg < limitMbps) { limitMbps = vavg; limitWho = v.Addr; }
                 }
                 lvViewers.Items.Add(it);
             }
             lvViewers.EndUpdate();
+            if (top > 0 && top < lvViewers.Items.Count) lvViewers.TopItem = lvViewers.Items[top];
+            if (ips.Count > 0) GeoLookup.Request(ips, null);
             foreach (var k in rateAvg.Keys.Where(k => !s.Viewers.Any(v => v.Id == k)).ToList()) rateAvg.Remove(k);
+            foreach (var k in behindCount.Keys.Where(k => !s.Viewers.Any(v => v.Id == k)).ToList()) behindCount.Remove(k);
             lblTotal.Text = L.F("{0} 人　{1:0.0} Mbps", s.Viewers.Count, total);
             if (limitMbps != null)
             {
@@ -1056,7 +1108,7 @@ namespace VrcStreamServer
                 lblAdvice.Text = L.F("{0} Kbps 以下にしてください（{1} には約 {2:0.0} Mbps までしか届いていません）", Math.Max(kbps, 500), limitWho, limitMbps);
                 lblAdvice.ForeColor = Bad;
             }
-            else if (s.Viewers.Count > 0) { lblAdvice.Text = L.T("取りこぼしなし（今のビットレートで全員に届いています）"); lblAdvice.ForeColor = Ok; }
+            else if (s.Viewers.Count > 0) { lblAdvice.Text = L.T("パケットロスなし（今のビットレートで全員に届いています）"); lblAdvice.ForeColor = Ok; }
             else { lblAdvice.Text = L.T("視聴者が来ると表示します"); lblAdvice.ForeColor = SystemColors.ControlText; }
 
             prevSnap = s; prevTime = now;
