@@ -95,6 +95,7 @@ namespace VrcStreamServer
             head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(cboLang, 2, 0); head.Controls.Add(btnStart, 3, 0);
 
             lblHealth = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(16, 8, 10, 0), Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), Text = "" };
+            lblHealth.Resize += (s, e) => FitHealth();
 
             tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
             tabHome = new TabPage(L.T("ホーム")) { AutoScroll = true, Padding = new Padding(8) };
@@ -265,7 +266,18 @@ namespace VrcStreamServer
             else if (reachAt != null) { text = L.T("✔ 準備OK：URL を VRChat に貼れば見られます"); color = Ok; }
             else if (upnpMode == UpnpMode.Mapped) { text = L.T("✔ 動いています（外から届くかは、外から接続が来ると確認できます）"); color = Ok; }
             else { text = L.F("ℹ 動いています。ルーターでポート開放（TCP {0} → {1}）がまだなら、してください。外から接続が来ると「✔ 準備OK」になります", settings?.RtspPort, net?.LanIp ?? "?"); color = SystemColors.ControlText; }
-            lblHealth.Text = text; lblHealth.ForeColor = color;
+            if (lblHealth.Text != text) { lblHealth.Text = text; FitHealth(); }
+            lblHealth.ForeColor = color;
+        }
+
+        // 上のひとことは長くなることがあるので、幅に合わせて折り返し、高さを合わせる
+        void FitHealth()
+        {
+            if (lblHealth == null || lblHealth.Width <= 40) return;
+            int w = lblHealth.Width - lblHealth.Padding.Horizontal;
+            var sz = TextRenderer.MeasureText(lblHealth.Text.Length > 0 ? lblHealth.Text : " ", lblHealth.Font, new Size(w, int.MaxValue), TextFormatFlags.WordBreak);
+            int h = Math.Max(34, sz.Height + lblHealth.Padding.Vertical + 4);
+            if (lblHealth.Height != h) lblHealth.Height = h;
         }
 
         GroupBox Group(string title, out TableLayoutPanel t)
