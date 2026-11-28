@@ -50,7 +50,8 @@ namespace VrcStreamServer
         public static Settings LoadOrCreate(string path, out bool created)
         {
             created = false;
-            if (File.Exists(path))
+            // 読めない（ほかのプログラムが書き込み中など）からといって、黙って新しいキーを作らない。URL が変わってしまうため
+            for (int attempt = 0; File.Exists(path); attempt++)
             {
                 try
                 {
@@ -65,8 +66,15 @@ namespace VrcStreamServer
                         Lang = d.ContainsKey("lang") ? (d["lang"] as string ?? "") : "",
                     };
                     if (!string.IsNullOrEmpty(s.StreamKey) && !string.IsNullOrEmpty(s.PublishPass)) return s;
+                    throw new InvalidDataException("streamKey / publishPass が空です");
                 }
-                catch { }
+                catch (Exception e)
+                {
+                    if (attempt < 10) { System.Threading.Thread.Sleep(300); continue; }
+                    // 壊れている：中身を残したうえで止める（勝手に作り直さない）
+                    try { File.Copy(path, path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true); } catch { }
+                    throw new Exception(L.F("設定ファイルを読めません（{0}）。キーを勝手に変えないよう、ここで止めました：{1}", e.Message, path));
+                }
             }
             created = true;
             return new Settings { StreamKey = NewRandom(24), PublishPass = NewRandom(24) };
@@ -75,7 +83,10 @@ namespace VrcStreamServer
         public void Save(string path)
         {
             var d = new Dictionary<string, object> { ["streamKey"] = StreamKey, ["publishPass"] = PublishPass, ["rtspPort"] = RtspPort, ["adapter"] = Adapter ?? "", ["selfGlobal"] = SelfGlobal, ["lang"] = Lang ?? "" };
-            File.WriteAllText(path, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+            // 書きかけのファイルを残さないよう、別名に書いてから置き換える
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+            if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
         }
     }
 
