@@ -678,6 +678,9 @@ namespace VrcStreamServer
         readonly Dictionary<string, double> rateAvg = new Dictionary<string, double>();
         readonly Dictionary<string, int> behindCount = new Dictionary<string, int>();
         double inAvg;   // OBS からの入力の、ならした速度
+        readonly Dictionary<string, DateTime> firstSeen = new Dictionary<string, DateTime>();   // 視聴者がつないだ時刻
+        DateTime onlineSince = DateTime.MaxValue;                                                // 配信が始まった時刻
+        const double WarmupSec = 10;   // つないだ直後・配信を始めた直後は速度が立ち上がっていないので、この秒数は判定しない
         readonly Dictionary<string, string> sessionAddr = new Dictionary<string, string>();          // セッション ID → 接続元
         readonly Dictionary<string, List<(DateTime At, int Frames)>> drops = new Dictionary<string, List<(DateTime, int)>>();
         readonly object dropLock = new object();
@@ -1079,8 +1082,10 @@ namespace VrcStreamServer
             }
 
             var prevOut = prevSnap?.Viewers.ToDictionary(v => v.Id, v => v.OutBytes) ?? new Dictionary<string, double>();
-            if (inMbps != null) inAvg = inAvg <= 0 ? inMbps.Value : inAvg * 0.7 + inMbps.Value * 0.3;
-            if (!s.Online) inAvg = 0;
+            if (!s.Online) { inAvg = 0; onlineSince = DateTime.MaxValue; }
+            else if (onlineSince == DateTime.MaxValue) onlineSince = now;
+            bool inWarming = (now - onlineSince).TotalSeconds < WarmupSec;
+            if (inMbps != null) inAvg = inAvg <= 0 || inWarming ? inMbps.Value : inAvg * 0.7 + inMbps.Value * 0.3;
             double total = 0;
             double? limitMbps = null; string limitWho = null;
             var ips = new List<string>();
@@ -1090,17 +1095,20 @@ namespace VrcStreamServer
             foreach (var v in s.Viewers)
             {
                 double? m = Mbps(v.OutBytes, prevOut.TryGetValue(v.Id, out var po) ? po : (double?)null);
+                if (!firstSeen.ContainsKey(v.Id)) firstSeen[v.Id] = now;
+                bool warming = (now - firstSeen[v.Id]).TotalSeconds < WarmupSec || (now - onlineSince).TotalSeconds < WarmupSec;
                 if (m != null)
                 {
                     total += m.Value;
-                    rateAvg[v.Id] = rateAvg.TryGetValue(v.Id, out var ra) ? ra * 0.7 + m.Value * 0.3 : m.Value;   // ならした速度
+                    // ならした速度。立ち上がり中は平均に入れず、最新の値だけ持つ（低い値が後まで残らないように）
+                    rateAvg[v.Id] = !warming && rateAvg.TryGetValue(v.Id, out var ra) ? ra * 0.7 + m.Value * 0.3 : m.Value;
                 }
                 // 配信の速さに追いついていない状態が 2 回続いたら、MediaMTX が捨て始める前でも知らせる
-                bool behind = inAvg > 0.3 && rateAvg.TryGetValue(v.Id, out var av) && av < inAvg * 0.85;
+                bool behind = !warming && inAvg > 0.3 && rateAvg.TryGetValue(v.Id, out var av) && av < inAvg * 0.85;
                 behindCount[v.Id] = behind ? (behindCount.TryGetValue(v.Id, out var bc) ? bc + 1 : 1) : 0;
                 bool self = IsSelfAddr(v.Addr);
                 double fps = DropRate(v.Addr);
-                bool lossy = fps > 0 || behindCount[v.Id] >= 2;
+                bool lossy = !warming && (fps > 0 || behindCount[v.Id] >= 2);
                 rateAvg.TryGetValue(v.Id, out var vavg);
                 int pct = inAvg > 0 ? (int)Math.Min(100, Math.Round(vavg / inAvg * 100)) : 0;
                 string state = lossy ? L.F("パケットロス（届いているのは約 {0}%）", pct) : L.T("正常");
@@ -1121,6 +1129,7 @@ namespace VrcStreamServer
             if (ips.Count > 0) GeoLookup.Request(ips, null);
             foreach (var k in rateAvg.Keys.Where(k => !s.Viewers.Any(v => v.Id == k)).ToList()) rateAvg.Remove(k);
             foreach (var k in behindCount.Keys.Where(k => !s.Viewers.Any(v => v.Id == k)).ToList()) behindCount.Remove(k);
+            foreach (var k in firstSeen.Keys.Where(k => !s.Viewers.Any(v => v.Id == k)).ToList()) firstSeen.Remove(k);
             lblTotal.Text = L.F("{0} 人　{1:0.0} Mbps", s.Viewers.Count, total);
             if (limitMbps != null)
             {
