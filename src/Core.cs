@@ -20,6 +20,7 @@ namespace VrcStreamServer
     {
         public string StreamKey;
         public string PublishPass;
+        public string ApiPass;         // MediaMTX の API（この PC の中だけ）のパスワード
         public int RtspPort = 8554;
         public string Adapter = "";   // 使うネットワーク（アダプター名）。空なら自動
         public bool SelfGlobal = true; // この PC でもインターネット越しの URL で見る（仮想アダプターにグローバル IP を付ける）
@@ -64,9 +65,14 @@ namespace VrcStreamServer
                         Adapter = d.ContainsKey("adapter") ? (d["adapter"] as string ?? "") : "",
                         SelfGlobal = !d.ContainsKey("selfGlobal") || (d["selfGlobal"] is bool sg && sg),
                         Lang = d.ContainsKey("lang") ? (d["lang"] as string ?? "") : "",
+                        ApiPass = d.ContainsKey("apiPass") ? d["apiPass"] as string : null,
                     };
-                    if (!string.IsNullOrEmpty(s.StreamKey) && !string.IsNullOrEmpty(s.PublishPass)) return s;
-                    throw new InvalidDataException("streamKey / publishPass が空です");
+                    // 値は MediaMTX の設定ファイル（YAML）にそのまま入るので、作った形（英小文字と数字）以外は受け付けない
+                    if (!IsToken(s.StreamKey) || !IsToken(s.PublishPass))
+                        throw new InvalidDataException("streamKey / publishPass の形が正しくありません");
+                    if (s.RtspPort < 1024 || s.RtspPort > 65535) throw new InvalidDataException("rtspPort が範囲外です");
+                    if (!IsToken(s.ApiPass)) { s.ApiPass = NewRandom(24); s.Save(path); }   // 古い設定には無いので足す
+                    return s;
                 }
                 catch (Exception e)
                 {
@@ -77,12 +83,14 @@ namespace VrcStreamServer
                 }
             }
             created = true;
-            return new Settings { StreamKey = NewRandom(24), PublishPass = NewRandom(24) };
+            return new Settings { StreamKey = NewRandom(24), PublishPass = NewRandom(24), ApiPass = NewRandom(24) };
         }
+
+        public static bool IsToken(string v) => v != null && System.Text.RegularExpressions.Regex.IsMatch(v, "^[a-z0-9]{16,64}$");
 
         public void Save(string path)
         {
-            var d = new Dictionary<string, object> { ["streamKey"] = StreamKey, ["publishPass"] = PublishPass, ["rtspPort"] = RtspPort, ["adapter"] = Adapter ?? "", ["selfGlobal"] = SelfGlobal, ["lang"] = Lang ?? "" };
+            var d = new Dictionary<string, object> { ["streamKey"] = StreamKey, ["publishPass"] = PublishPass, ["apiPass"] = ApiPass ?? "", ["rtspPort"] = RtspPort, ["adapter"] = Adapter ?? "", ["selfGlobal"] = SelfGlobal, ["lang"] = Lang ?? "" };
             // 書きかけのファイルを残さないよう、別名に書いてから置き換える
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
@@ -210,6 +218,25 @@ namespace VrcStreamServer
             return info;
         }
 
+        // インターネット上の IPv4 として使える住所か（プライベート、ループバック、リンクローカル、CGNAT、マルチキャストなどは不可）
+        public static bool IsPublicIPv4(string s, out string normalized)
+        {
+            normalized = null;
+            if (!IPAddress.TryParse(s ?? "", out var ip) || ip.AddressFamily != AddressFamily.InterNetwork) return false;
+            var b = ip.GetAddressBytes();
+            bool bad = b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224
+                    || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
+                    || (b[0] == 169 && b[1] == 254)
+                    || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                    || (b[0] == 192 && b[1] == 168)
+                    || (b[0] == 192 && b[1] == 0 && (b[2] == 0 || b[2] == 2))
+                    || (b[0] == 198 && (b[1] == 18 || b[1] == 19))
+                    || (b[0] == 198 && b[1] == 51 && b[2] == 100) || (b[0] == 203 && b[1] == 0 && b[2] == 113);
+            if (bad) return false;
+            normalized = ip.ToString();
+            return true;
+        }
+
         public void DetectGlobalIp()
         {
             try
@@ -220,7 +247,7 @@ namespace VrcStreamServer
                 using (var sr = new StreamReader(res.GetResponseStream()))
                 {
                     var s = sr.ReadToEnd().Trim();
-                    if (IPAddress.TryParse(s, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork) GlobalIp = s;
+                    if (IsPublicIPv4(s, out var norm)) GlobalIp = norm;
                 }
             }
             catch { }
@@ -280,12 +307,13 @@ namespace VrcStreamServer
         // 仮想アダプターの IPv4 アドレスを globalIp だけにする PowerShell（null ならすべて外す）
         static string Script(Loopback lb, string globalIp)
         {
-            var sb = new StringBuilder("$ErrorActionPreference = 'Stop';");
+            if (globalIp != null && !NetInfo.IsPublicIPv4(globalIp, out globalIp)) throw new ArgumentException("globalIp");
+            var sb = new StringBuilder(SysExe.PsPrologue + "$ErrorActionPreference = 'Stop';");
             // 念のため、実行時にも対象が仮想アダプターであることを確かめる
-            sb.Append($"$a = Get-NetAdapter -InterfaceIndex {lb.Index}; if ($a.InterfaceDescription -notlike '*KM-TEST Loopback*') {{ exit 3 }};");
-            sb.Append($"Get-NetIPAddress -InterfaceIndex {lb.Index} -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {{ $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -ne '{globalIp}' }} | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue;");
+            sb.Append($"$a = NetAdapter\\Get-NetAdapter -InterfaceIndex {lb.Index}; if ($a.InterfaceDescription -notlike '*KM-TEST Loopback*') {{ exit 3 }};");
+            sb.Append($"NetTCPIP\\Get-NetIPAddress -InterfaceIndex {lb.Index} -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {{ $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -ne {SysExe.Q(globalIp ?? "")} }} | NetTCPIP\\Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue;");
             if (globalIp != null)
-                sb.Append($"if (-not (Get-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -ErrorAction SilentlyContinue)) {{ New-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress '{globalIp}' -PrefixLength 32 -SkipAsSource $false | Out-Null }};");
+                sb.Append($"if (-not (NetTCPIP\\Get-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress {SysExe.Q(globalIp)} -ErrorAction SilentlyContinue)) {{ NetTCPIP\\New-NetIPAddress -InterfaceIndex {lb.Index} -IPAddress {SysExe.Q(globalIp)} -PrefixLength 32 -SkipAsSource $false | Out-Null }};");
             return sb.ToString();
         }
 
@@ -295,10 +323,10 @@ namespace VrcStreamServer
             error = null;
             var lb = Find();
             if (lb == null) { error = L.T("仮想アダプター（Microsoft KM-TEST Loopback Adapter）がありません"); return false; }
-            if (globalIp != null && !IPAddress.TryParse(globalIp, out _)) { error = L.T("グローバル IP が不正です"); return false; }
+            if (globalIp != null && !NetInfo.IsPublicIPv4(globalIp, out globalIp)) { error = L.T("グローバル IP が不正です"); return false; }
             try
             {
-                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
+                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -EncodedCommand " + Encode(Script(lb, globalIp)))
                     { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
                 p.WaitForExit();
                 if (p.ExitCode == 3) { error = L.T("対象が仮想アダプターではないため中止しました"); return false; }
@@ -316,11 +344,17 @@ namespace VrcStreamServer
         public static bool AddAdapterElevated(string globalIp, out string error)
         {
             error = null;
-            if (globalIp != null && !IPAddress.TryParse(globalIp, out _)) globalIp = null;
+            if (globalIp != null && !NetInfo.IsPublicIPv4(globalIp, out globalIp)) globalIp = null;
+            // exe の隣（ダウンロードフォルダなど）に置かれた偽の DLL や .config を、管理者権限で読み込まないよう、
+            // 新しく作った空のフォルダに exe だけをコピーして、そちらを管理者として起動する
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VrcStreamServer", "helper", Guid.NewGuid().ToString("N"));
             try
             {
-                var p = Process.Start(new ProcessStartInfo(System.Windows.Forms.Application.ExecutablePath, "--add-loopback " + (globalIp ?? ""))
-                    { Verb = "runas", UseShellExecute = true });
+                Directory.CreateDirectory(dir);
+                string copy = Path.Combine(dir, "VrcStreamServer.exe");
+                File.Copy(System.Windows.Forms.Application.ExecutablePath, copy);
+                var p = Process.Start(new ProcessStartInfo(copy, "--add-loopback " + (globalIp ?? ""))
+                    { Verb = "runas", UseShellExecute = true, WorkingDirectory = Environment.SystemDirectory });
                 p.WaitForExit();
                 if (p.ExitCode != 0) { error = L.F("仮想アダプターの追加に失敗しました（コード {0}）", p.ExitCode); return false; }
                 for (int i = 0; i < 20; i++) { if (Find() != null) return true; System.Threading.Thread.Sleep(500); }
@@ -328,6 +362,7 @@ namespace VrcStreamServer
             }
             catch (System.ComponentModel.Win32Exception) { error = L.T("UAC が拒否されました"); return false; }
             catch (Exception e) { error = e.Message; return false; }
+            finally { try { Directory.Delete(dir, true); } catch { } }
         }
 
         // 管理者として起動された側（--add-loopback）。0 = 成功
@@ -341,9 +376,9 @@ namespace VrcStreamServer
             }
             var lb = Find();
             if (lb == null) return 20;
-            if (globalIp != null && IPAddress.TryParse(globalIp, out _))
+            if (globalIp != null && NetInfo.IsPublicIPv4(globalIp, out globalIp))
             {
-                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(Script(lb, globalIp)))
+                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -EncodedCommand " + Encode(Script(lb, globalIp)))
                     { UseShellExecute = false, CreateNoWindow = true });
                 p.WaitForExit();
             }
@@ -438,6 +473,10 @@ namespace VrcStreamServer
     // 名前だけで起動すると、exe と同じフォルダ（ダウンロードフォルダなど）に置かれた同名の偽物が、管理者権限で動くおそれがあるため
     public static class SysExe
     {
+        // PowerShell に渡すスクリプトの先頭に付ける：モジュールは Windows の標準の場所からだけ読む（ユーザーのフォルダに置かれた偽物を使わない）
+        public const string PsPrologue = "$env:PSModulePath = (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\Modules');";
+        // PowerShell の '…' 文字列に入れる値。' と、PowerShell が同じく引用符として扱う ‘ ’ ‚ ‛ を二重にする
+        public static string Q(string s) => "'" + System.Text.RegularExpressions.Regex.Replace(s ?? "", "['\u2018\u2019\u201A\u201B]", m => m.Value + m.Value) + "'";
         static readonly string Sys = Environment.SystemDirectory;
         public static readonly string PowerShell = Path.Combine(Sys, "WindowsPowerShell", "v1.0", "powershell.exe");
         public static readonly string Netsh = Path.Combine(Sys, "netsh.exe");
@@ -450,12 +489,12 @@ namespace VrcStreamServer
         public static string RuleName(int port) => $"{Prefix} (TCP {port})";
 
         static string Encode(string script) => Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        static string Q(string s) => "'" + s.Replace("'", "''") + "'";
+        static string Q(string s) => SysExe.Q(s);
 
         // このアプリが作った規則（表示名が "VRC Stream Server" で始まるもの）の一覧
         public static List<FwRule> List()
         {
-            string script =
+            string script = SysExe.PsPrologue +
                 "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" +
                 $"$act = @(Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName {Q(Prefix + "*")} -ErrorAction SilentlyContinue | ForEach-Object {{ $_.Name }});" +
                 $"$a = @(Get-NetFirewallRule -DisplayName {Q(Prefix + "*")} -ErrorAction SilentlyContinue | ForEach-Object {{" +
@@ -501,7 +540,7 @@ namespace VrcStreamServer
         public static string Category(string adapterName)
         {
             if (string.IsNullOrEmpty(adapterName)) return null;
-            string script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" +
+            string script = SysExe.PsPrologue + "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" +
                             $"(Get-NetConnectionProfile -InterfaceAlias {Q(adapterName)} -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory";
             try
             {
@@ -528,25 +567,26 @@ namespace VrcStreamServer
         }
 
         // 管理者権限（UAC 1 回）で removeIds の規則を消し、addPort の規則を 1 件だけ作る（同じポートの重複も消す）
-        public static bool ApplyElevated(IEnumerable<string> removeIds, int? addPort, out string error)
+        public static bool ApplyElevated(IEnumerable<string> removeIds, int? addPort, out string error, string program = null)
         {
             error = null;
             var ids = (removeIds ?? Enumerable.Empty<string>()).ToList();
             if (addPort != null)
                 ids.AddRange(List().Where(r => r.Port == addPort.ToString()).Select(r => r.Id));   // 同じポートは作り直す
-            ids = ids.Distinct().ToList();
+            // 規則の ID は Windows が付けたもの。ワイルドカードや改行など、ID に普通は入らない文字を含むものは扱わない
+            ids = ids.Where(i => !string.IsNullOrEmpty(i) && System.Text.RegularExpressions.Regex.IsMatch(i, @"^[A-Za-z0-9{}()\-_. ]+$")).Distinct().ToList();
             if (ids.Count == 0 && addPort == null) return true;
 
-            string logPath = Path.Combine(Path.GetTempPath(), "VrcStreamServer_firewall.log");
-            try { File.Delete(logPath); } catch { }
-            var sb = new StringBuilder("$ErrorActionPreference = 'Stop'; try {");
-            foreach (var id in ids) sb.Append($"Remove-NetFirewallRule -Name {Q(id)} -ErrorAction SilentlyContinue;");
+            // 管理者権限ではファイルを書かない（一時フォルダへの書き込みを悪用されないように）。結果は実際の規則を読み直して判定する
+            var sb = new StringBuilder(SysExe.PsPrologue + "$ErrorActionPreference = 'Stop'; try {");
+            foreach (var id in ids) sb.Append($"NetSecurity\\Remove-NetFirewallRule -Name ([WildcardPattern]::Escape({Q(id)})) -ErrorAction SilentlyContinue;");
             if (addPort != null)
-                sb.Append($"New-NetFirewallRule -DisplayName {Q(RuleName(addPort.Value))} -Group {Q(Prefix)} -Direction Inbound -Protocol TCP -LocalPort {addPort} -Action Allow -Profile Any | Out-Null;");
-            sb.Append($"}} catch {{ ($_ | Out-String) | Out-File -Encoding utf8 {Q(logPath)}; exit 1 }}");
+                sb.Append($"NetSecurity\\New-NetFirewallRule -DisplayName {Q(RuleName(addPort.Value))} -Group {Q(Prefix)} -Direction Inbound -Protocol TCP -LocalPort {addPort} -Action Allow -Profile Any" +
+                          (program != null ? $" -Program {Q(program)}" : "") + " | Out-Null;");
+            sb.Append("} catch { exit 1 }");
             try
             {
-                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Encode(sb.ToString()))
+                var p = Process.Start(new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -EncodedCommand " + Encode(sb.ToString()))
                     { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
                 p.WaitForExit();
                 // 環境によっては規則を作れていても New-NetFirewallRule がエラーを返すため、実際の規則で判定する
@@ -559,8 +599,7 @@ namespace VrcStreamServer
                     error = L.T("規則は保存されましたが、Windows に適用されていません。PC を再起動してから、もう一度サーバーを起動してください");
                     return false;
                 }
-                string detail = File.Exists(logPath) ? File.ReadAllText(logPath).Trim() : "";
-                error = (!removed ? L.T("削除できなかった規則があります") : L.T("規則を追加できませんでした")) + (detail.Length > 0 ? L.T("：") + detail.Split('\n')[0].Trim() : "");
+                error = (!removed ? L.T("削除できなかった規則があります") : L.T("規則を追加できませんでした")) + L.F("（終了コード {0}）", p.ExitCode);
                 return false;
             }
             catch (System.ComponentModel.Win32Exception) { error = L.T("UAC が拒否されました"); return false; }
@@ -635,6 +674,25 @@ namespace VrcStreamServer
         public static string ZipUrl => $"https://github.com/bluenviron/mediamtx/releases/download/{Version}/mediamtx_{Version}_windows_amd64.zip";
 
         // exe に同梱した MediaMTX（vendor の zip を埋め込み）を展開する。同梱されていなければ false
+        static string bundledExeSha;
+        static string Sha(Stream st) { using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(st)).Replace("-", "").ToLowerInvariant(); }
+
+        // 展開済みの mediamtx.exe が、exe に入っているものと同じか（差し替えられていないか、古い版のままでないか）
+        public static bool IsIntact(string dir)
+        {
+            string exe = Path.Combine(dir, "mediamtx.exe");
+            if (!File.Exists(exe)) return false;
+            using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("mediamtx.zip"))
+            {
+                if (res == null) return true;   // 埋め込みのない開発用ビルド：ダウンロード時に SHA256 を確認済み
+                if (bundledExeSha == null)
+                    using (var z = new ZipArchive(res, ZipArchiveMode.Read))
+                    using (var e = z.GetEntry("mediamtx.exe").Open()) bundledExeSha = Sha(e);
+            }
+            try { using (var f = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read)) return Sha(f) == bundledExeSha; }
+            catch { return false; }
+        }
+
         public static bool ExtractBundled(string dir, Action<string> progress)
         {
             using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("mediamtx.zip"))
@@ -703,7 +761,11 @@ namespace VrcStreamServer
                 .Replace("__RTSP_PORT__", st.RtspPort.ToString())
                 .Replace("__RTMP_ADDR__", "127.0.0.1:1935")
                 .Replace("__PUB_PASS__", st.PublishPass)
-                .Replace("__STREAM_PATH__", "live/" + st.StreamKey);
+                .Replace("__STREAM_PATH__", "live/" + st.StreamKey)
+                .Replace("__API_PASS__", st.ApiPass)
+                .Replace("__PUB_IPS__", "[\"127.0.0.1\", \"::1\"]");   // OBS は同じ PC からだけ配信できる
+            if (!Settings.IsToken(st.StreamKey) || !Settings.IsToken(st.PublishPass) || !Settings.IsToken(st.ApiPass))
+                throw new InvalidDataException("settings");
             File.WriteAllText(path, yml, new UTF8Encoding(false));
         }
 
@@ -789,21 +851,26 @@ namespace VrcStreamServer
         public string Codecs = "";
         public double InboundBytes;
         public List<(string Id, string Addr, double OutBytes)> Viewers = new List<(string, string, double)>();
+        public Dictionary<string, double> Discarded = new Dictionary<string, double>();
     }
 
     public static class Api
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        public static string Password;   // MediaMTX の API のパスワード（settings.ApiPass）
 
         static object Get(string path)
         {
             var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:9997/v3/" + path);
             req.Timeout = 1500;
             req.Proxy = null;
+            if (Password != null) req.Headers[HttpRequestHeader.Authorization] = "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes("api:" + Password));
             using (var res = req.GetResponse())
             using (var sr = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
                 return Json.DeserializeObject(sr.ReadToEnd());
         }
+
+        static double Num(Dictionary<string, object> d, string k) => d.TryGetValue(k, out var v) && v != null ? Convert.ToDouble(v) : 0;
 
         public static StatusSnapshot Fetch()
         {
@@ -816,9 +883,16 @@ namespace VrcStreamServer
                 if (p.TryGetValue("tracks2", out var t) && t is object[] tracks)
                     snap.Codecs = string.Join(", ", tracks.Cast<Dictionary<string, object>>().Select(x => x["codec"] as string));
             }
-            var conns = (Dictionary<string, object>)Get("rtsp/conns/list");
-            foreach (Dictionary<string, object> c in (object[])conns["items"])
-                snap.Viewers.Add(((string)c["id"], (string)c["remoteAddr"], Convert.ToDouble(c["outboundBytes"])));
+            // 視聴者は「見ている（state=read）」セッションだけ。つないだだけのスキャナーなどは数えない
+            var sessions = (Dictionary<string, object>)Get("rtspsessions/list");
+            foreach (Dictionary<string, object> c in (object[])sessions["items"])
+            {
+                if (!(c.TryGetValue("state", out var st) && (st as string) == "read")) continue;
+                string id = c["id"] as string, addr = c["remoteAddr"] as string;
+                if (id == null || addr == null) continue;
+                snap.Viewers.Add((id, addr, Num(c, "outboundBytes")));
+                snap.Discarded[id] = Num(c, "outboundRTPPacketsDiscarded");   // サーバーが送りきれずに捨てたパケット
+            }
             return snap;
         }
     }

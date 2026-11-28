@@ -61,14 +61,7 @@ namespace VrcStreamServer
 
         public MainForm()
         {
-            // 古い版（exe と同じフォルダに設定があった）からの引き継ぎ
-            try
-            {
-                Directory.CreateDirectory(root);
-                string oldSettings = Path.Combine(exeDir, "settings.json");
-                if (!File.Exists(SettingsPath) && File.Exists(oldSettings)) File.Copy(oldSettings, SettingsPath);
-            }
-            catch { }
+            try { Directory.CreateDirectory(root); } catch { }
             L.Set(Settings.PeekLang(SettingsPath));
 
             Text = "VRC Stream Server " + Application.ProductVersion;
@@ -394,6 +387,7 @@ namespace VrcStreamServer
                 {
                     Progress(L.T("設定を読み込み中..."));
                     settings = Settings.LoadOrCreate(SettingsPath, out bool created);
+                    Api.Password = settings.ApiPass;
                     if (created) Log(L.T("新しいキーとパスワードを生成しました"));
 
                     Progress(L.T("ネットワークを確認中..."));
@@ -407,7 +401,7 @@ namespace VrcStreamServer
                     }
                     settings.Save(SettingsPath);
 
-                    if (!File.Exists(MtxExe) && !MediaMtx.ExtractBundled(MtxDir, Progress)) MediaMtx.Download(MtxDir, Progress);
+                    if (!MediaMtx.IsIntact(MtxDir) && !MediaMtx.ExtractBundled(MtxDir, Progress)) MediaMtx.Download(MtxDir, Progress);
                     MediaMtx.WriteConfig(ConfigPath, settings);
 
                     Progress(L.T("グローバル IP を確認中..."));
@@ -570,7 +564,7 @@ namespace VrcStreamServer
         string reachFrom;
         Label lblReach;
         static readonly System.Text.RegularExpressions.Regex ConnOpened =
-            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[conn \[?([0-9a-fA-F\.:]+?)\]?:(\d+)\] opened");
+            new System.Text.RegularExpressions.Regex(@"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d INF \[RTSP\] \[conn \[?([0-9a-fA-F\.:]+?)\]?:(\d+)\] opened$");
 
         void ResetReach() { reachAt = null; reachFrom = null; }
 
@@ -681,37 +675,6 @@ namespace VrcStreamServer
         readonly Dictionary<string, DateTime> firstSeen = new Dictionary<string, DateTime>();   // 視聴者がつないだ時刻
         DateTime onlineSince = DateTime.MaxValue;                                                // 配信が始まった時刻
         const double WarmupSec = 10;   // つないだ直後・配信を始めた直後は速度が立ち上がっていないので、この秒数は判定しない
-        readonly Dictionary<string, string> sessionAddr = new Dictionary<string, string>();          // セッション ID → 接続元
-        readonly Dictionary<string, List<(DateTime At, int Frames)>> drops = new Dictionary<string, List<(DateTime, int)>>();
-        readonly object dropLock = new object();
-        static readonly System.Text.RegularExpressions.Regex SessCreated =
-            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[session (\w+)\] created by (\S+)$");
-        static readonly System.Text.RegularExpressions.Regex SessSlow =
-            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[session (\w+)\] reader is too slow, discarding (\d+) frames");
-        static readonly System.Text.RegularExpressions.Regex SessGone =
-            new System.Text.RegularExpressions.Regex(@"\[RTSP\] \[session (\w+)\] destroyed");
-
-        void CheckDrops(string line)
-        {
-            lock (dropLock)
-            {
-                var m = SessCreated.Match(line);
-                if (m.Success) { sessionAddr[m.Groups[1].Value] = m.Groups[2].Value; return; }
-                m = SessSlow.Match(line);
-                if (m.Success && sessionAddr.TryGetValue(m.Groups[1].Value, out var addr))
-                {
-                    if (!drops.TryGetValue(addr, out var list)) drops[addr] = list = new List<(DateTime, int)>();
-                    list.Add((DateTime.UtcNow, int.Parse(m.Groups[2].Value)));
-                    return;
-                }
-                m = SessGone.Match(line);
-                if (m.Success && sessionAddr.TryGetValue(m.Groups[1].Value, out var gone))
-                {
-                    sessionAddr.Remove(m.Groups[1].Value);
-                    drops.Remove(gone);
-                }
-            }
-        }
 
         // 一覧の列の幅を、一覧の幅に合わせて割り振る（横スクロールを出さない）
         static readonly double[] ViewerColShare = { 0.20, 0.19, 0.31, 0.10, 0.20 };
@@ -748,18 +711,6 @@ namespace VrcStreamServer
             if (g == null) return "";
             var parts = new[] { g.Country, g.Region }.Where(x => !string.IsNullOrEmpty(x)).Distinct();
             return string.Join(" ", parts);
-        }
-
-        // 直近 6 秒の取りこぼし（フレーム/秒）
-        double DropRate(string addr)
-        {
-            lock (dropLock)
-            {
-                if (!drops.TryGetValue(addr, out var list)) return 0;
-                var since = DateTime.UtcNow.AddSeconds(-6);
-                list.RemoveAll(x => x.At < since);
-                return list.Sum(x => x.Frames) / 6.0;
-            }
         }
 
         // 接続元がこの PC 自身か（グローバル IP の住所経由、LAN の IP、ループバック）
@@ -914,7 +865,7 @@ namespace VrcStreamServer
                         throw new Exception(L.T("規則は保存されていますが、Windows に適用されていません。PC を再起動してください"));
                     Progress(L.T("ファイアウォール規則を追加します（UAC が出たら「はい」）"));
                     string err = null;
-                    ok = await Task.Run(() => Firewall.ApplyElevated(null, port, out err));   // すべてのネットワークで有効な規則を作る
+                    ok = await Task.Run(() => Firewall.ApplyElevated(null, port, out err, MtxExe));   // すべてのネットワークで有効な規則を作る
                     if (!ok) throw new Exception(err);
                     netCategory = cat;
                 }
@@ -977,6 +928,8 @@ namespace VrcStreamServer
                 await Task.Run(() =>
                 {
                     MediaMtx.KillOrphans(MtxExe);
+                    // 起動する直前にも、mediamtx.exe が差し替えられていないか確かめる
+                    if (!MediaMtx.IsIntact(MtxDir) && !MediaMtx.ExtractBundled(MtxDir, null)) throw new Exception(L.T("MediaMTX が壊れています。アプリを起動し直してください"));
                     MediaMtx.WriteConfig(ConfigPath, settings);
                     foreach (var p in new[] { port, 1935, 9997 })
                         if (MediaMtx.PortInUse(p)) throw new Exception(L.F("ポート {0} を別のアプリが使っています", p));
@@ -988,7 +941,8 @@ namespace VrcStreamServer
                     StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
                 };
                 var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                proc.OutputDataReceived += (s, e) => { if (e.Data != null) { Log(e.Data); CheckReach(e.Data); CheckDrops(e.Data); } };
+                // ログの文字は外から細工されうるので、判定に使うのは「外から接続が来た」ことだけ。例外でアプリが落ちないよう囲む
+                proc.OutputDataReceived += (s, e) => { try { if (e.Data != null) { Log(e.Data); CheckReach(e.Data); } } catch { } };
                 proc.ErrorDataReceived += (s, e) => { if (e.Data != null) Log(e.Data); };
                 proc.Exited += (s, e) => UI(() => OnServerExited(proc));
                 stopping = false;
@@ -1107,7 +1061,9 @@ namespace VrcStreamServer
                 bool behind = !warming && inAvg > 0.3 && rateAvg.TryGetValue(v.Id, out var av) && av < inAvg * 0.85;
                 behindCount[v.Id] = behind ? (behindCount.TryGetValue(v.Id, out var bc) ? bc + 1 : 1) : 0;
                 bool self = IsSelfAddr(v.Addr);
-                double fps = DropRate(v.Addr);
+                // 前回から増えた「捨てたパケット数」（1 秒あたり）
+                double disc = s.Discarded.TryGetValue(v.Id, out var dcur) ? dcur : 0;
+                double fps = (sec > 0 && prevSnap != null && prevSnap.Discarded.TryGetValue(v.Id, out var dprev) && disc > dprev) ? (disc - dprev) / sec : 0;
                 bool lossy = !warming && (fps > 0 || behindCount[v.Id] >= 2);
                 rateAvg.TryGetValue(v.Id, out var vavg);
                 int pct = inAvg > 0 ? (int)Math.Min(100, Math.Round(vavg / inAvg * 100)) : 0;
@@ -1209,7 +1165,7 @@ namespace VrcStreamServer
             if (oldFw.Count > 0)
             {
                 string err = null;
-                bool ok = await Task.Run(() => Firewall.ApplyElevated(oldFw.Select(r => r.Id), newPort, out err));
+                bool ok = await Task.Run(() => Firewall.ApplyElevated(oldFw.Select(r => r.Id), newPort, out err, MtxExe));
                 if (ok) { lblFirewall.Text = L.F("設定済み（受信 TCP {0}）", newPort); lblFirewall.ForeColor = Ok; Log(L.F("ファイアウォール：TCP {0} の規則を削除し、TCP {1} を追加しました", oldPort, newPort)); }
                 else MessageBox.Show(this, L.T("ファイアウォールの規則を変更できませんでした。\n") + err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }

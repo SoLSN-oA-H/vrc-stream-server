@@ -2,7 +2,8 @@
 # VRC Stream Server setup for Linux (VPS).
 # Installs MediaMTX to /opt/vrc-stream and runs it as a systemd service.
 # RTMP is exposed on :1935 (password required), RTSP on :<port> (TCP).
-# Usage: sudo ./setup.sh [--rtsp-port N] [--new-key]
+# Usage: sudo ./setup.sh [--rtsp-port N] [--new-key] [--obs-ip ADDR]
+#   --obs-ip: only this IP may connect to RTMP :1935 (recommended; RTMP is not encrypted)
 set -euo pipefail
 
 MTX_VERSION=v1.21.4
@@ -17,12 +18,14 @@ DEST="${VRC_STREAM_DEST:-/opt/vrc-stream}"
 SETTINGS="$DEST/settings.env"
 RTSP_PORT=""
 NEW_KEY=0
+OBS_IP=""
 NO_SYSTEM="${VRC_STREAM_NO_SYSTEM:-0}"   # 1 = skip systemd/firewall (for testing)
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --rtsp-port) RTSP_PORT="$2"; shift 2 ;;
     --new-key)   NEW_KEY=1; shift ;;
+    --obs-ip)    OBS_IP="$2"; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -55,27 +58,32 @@ if [ ! -x "$DEST/mediamtx" ]; then
 fi
 
 # 2. settings (kept across runs)
-STREAM_KEY=""; PUB_PASS=""; SAVED_PORT=""
+# The file is read with strict patterns (never sourced), so nothing in it can run as root.
+STREAM_KEY=""; PUB_PASS=""; API_PASS=""; SAVED_PORT=""
+getv() { grep -E "^$1=[a-z0-9]{16,64}\$" "$SETTINGS" 2>/dev/null | head -n1 | cut -d= -f2 || true; }
 if [ -f "$SETTINGS" ] && [ "$NEW_KEY" = 0 ]; then
-  # shellcheck disable=SC1090
-  . "$SETTINGS"
-  SAVED_PORT="${RTSP_PORT_SAVED:-}"
+  STREAM_KEY="$(getv STREAM_KEY)"; PUB_PASS="$(getv PUB_PASS)"; API_PASS="$(getv API_PASS)"
+  SAVED_PORT="$(grep -E '^RTSP_PORT_SAVED=[0-9]{1,5}$' "$SETTINGS" 2>/dev/null | head -n1 | cut -d= -f2 || true)"
 fi
-[ -n "$STREAM_KEY" ] || { STREAM_KEY="$(randstr)"; PUB_PASS="$(randstr)"; echo "generated new key and password"; }
+if [ -z "$STREAM_KEY" ] || [ -z "$PUB_PASS" ]; then STREAM_KEY="$(randstr)"; PUB_PASS="$(randstr)"; echo "generated new key and password"; fi
+[ -n "$API_PASS" ] || API_PASS="$(randstr)"
 RTSP_PORT="${RTSP_PORT:-${SAVED_PORT:-8554}}"
 case "$RTSP_PORT" in ''|*[!0-9]*) echo "invalid port: $RTSP_PORT" >&2; exit 1 ;; esac
+if [ "$RTSP_PORT" -lt 1024 ] || [ "$RTSP_PORT" -gt 65535 ] || [ "$RTSP_PORT" = 1935 ] || [ "$RTSP_PORT" = 9997 ]; then
+  echo "invalid port: $RTSP_PORT (1024-65535, not 1935/9997)" >&2; exit 1
+fi
 umask 077
-cat > "$SETTINGS" <<EOF
-STREAM_KEY=$STREAM_KEY
-PUB_PASS=$PUB_PASS
-RTSP_PORT_SAVED=$RTSP_PORT
-EOF
+printf 'STREAM_KEY=%s\nPUB_PASS=%s\nAPI_PASS=%s\nRTSP_PORT_SAVED=%s\n' "$STREAM_KEY" "$PUB_PASS" "$API_PASS" "$RTSP_PORT" > "$SETTINGS"
+[ "$NO_SYSTEM" = 1 ] || chown root:root "$SETTINGS"
+chmod 600 "$SETTINGS"
 
 # 3. config
 STREAM_PATH="live/$STREAM_KEY"
 sed -e "s#__RTSP_PORT__#$RTSP_PORT#g" \
     -e "s#__RTMP_ADDR__#:1935#g" \
     -e "s#__PUB_PASS__#$PUB_PASS#g" \
+    -e "s#__API_PASS__#$API_PASS#g" \
+    -e "s#__PUB_IPS__#[]#g" \
     -e "s#__STREAM_PATH__#$STREAM_PATH#g" \
     "$TEMPLATE" > "$DEST/mediamtx.yml"
 chmod 600 "$DEST/mediamtx.yml"
@@ -83,7 +91,9 @@ chmod 600 "$DEST/mediamtx.yml"
 if [ "$NO_SYSTEM" != 1 ]; then
   # 4. systemd
   id -u vrcstream >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin vrcstream
-  chown -R vrcstream: "$DEST"
+  # Everything stays owned by root; the service user can only read its config.
+  chown -R root:root "$DEST"; chmod 755 "$DEST"
+  chgrp vrcstream "$DEST/mediamtx.yml"; chmod 640 "$DEST/mediamtx.yml"
   cat > /etc/systemd/system/vrc-stream.service <<EOF
 [Unit]
 Description=VRC Stream Server (MediaMTX)
@@ -97,6 +107,10 @@ ExecStart=$DEST/mediamtx $DEST/mediamtx.yml
 Restart=always
 RestartSec=2
 LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -108,7 +122,10 @@ EOF
   # 5. firewall (if ufw is active)
   if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
     ufw allow "$RTSP_PORT/tcp" >/dev/null
-    ufw allow 1935/tcp >/dev/null
+    if [ -n "$OBS_IP" ]; then ufw allow from "$OBS_IP" to any port 1935 proto tcp >/dev/null
+    else ufw allow 1935/tcp >/dev/null; echo "warning: RTMP :1935 is open to everyone (unencrypted). Use --obs-ip <your IP> to restrict it." >&2; fi
+  else
+    echo "note: ufw is not active; open only TCP $RTSP_PORT (and 1935 for your OBS IP) in your firewall." >&2
   fi
 fi
 

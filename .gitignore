@@ -7,3 +7,8 @@ src/obj/
 /VrcStreamServer.exe
 /VrcStreamServer.exe.config
 *.log
+settings.json.*
+*.tmp
+.vs/
+*.user
+*.pdb

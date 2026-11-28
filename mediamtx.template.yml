@@ -67,7 +67,7 @@ authInternalUsers:
   # OBS (publisher). Password required.
   - user: obs
     pass: __PUB_PASS__
-    ips: []
+    ips: __PUB_IPS__
     permissions:
       - action: publish
         path: __STREAM_PATH__
@@ -78,9 +78,9 @@ authInternalUsers:
     permissions:
       - action: read
         path: __STREAM_PATH__
-  # Local admin: API (status) from this PC only.
-  - user: any
-    pass:
+  # Local admin: API (status) from this PC only, with a random password.
+  - user: api
+    pass: __API_PASS__
     ips: ["127.0.0.1", "::1"]
     permissions:
       - action: api
@@ -164,7 +164,7 @@ apiTrustedProxies: []
 # Enable the metrics server, which allows to extract Prometheus-compatible metrics.
 metrics: false
 # Address of the TCP/HTTP listener.
-metricsAddress: :9998
+metricsAddress: 127.0.0.1:9998
 # Enable HTTPS.
 metricsEncryption: false
 # Path to the server key. This is needed only when encryption is yes.
@@ -188,7 +188,7 @@ metricsTrustedProxies: []
 # Enable the PPROF server, which allows to extract performance reports.
 pprof: false
 # Address of the TCP/HTTP listener.
-pprofAddress: :9999
+pprofAddress: 127.0.0.1:9999
 # Enable HTTPS.
 pprofEncryption: false
 # Path to the server key. This is needed only when encryption is yes.
@@ -212,7 +212,7 @@ pprofTrustedProxies: []
 # Enable the playback server, which allows to download recordings from the server.
 playback: false
 # Address of the TCP/HTTP listener.
-playbackAddress: :9996
+playbackAddress: 127.0.0.1:9996
 # Enable HTTPS.
 playbackEncryption: false
 # Path to the server key. This is needed only when encryption is yes.

@@ -1,4 +1,4 @@
-# VrcStreamServer.exe をビルドする（MediaMTX を同梱した 1 ファイルの exe を dist\ に出す）
+﻿# VrcStreamServer.exe をビルドする（MediaMTX を同梱した 1 ファイルの exe を dist\ に出す）
 # 必要なもの：.NET SDK（6 以降）。出来上がる exe は .NET Framework 4.8（Windows 10/11 に標準）で動く
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12

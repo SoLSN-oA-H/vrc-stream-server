@@ -275,6 +275,8 @@ namespace VrcStreamServer
             ["パケットロス（届いているのは約 {0}%）"] = new[] { "丢包（只收到约 {0}%）", "Packet loss (only about {0}% arriving)", "패킷 손실 (약 {0}%만 도달)" },
             ["⚠ パケットロスしている人がいます。OBS のビットレートを下げてください"] = new[] { "⚠ 有人在丢包。请降低 OBS 的码率", "⚠ Someone has packet loss. Lower the OBS bitrate", "⚠ 패킷 손실이 있는 사람이 있습니다. OBS 비트레이트를 낮추세요" },
             ["パケットロスなし（今のビットレートで全員に届いています）"] = new[] { "无丢包（当前码率所有人都能收到）", "No packet loss (everyone receives the current bitrate)", "패킷 손실 없음 (현재 비트레이트로 모두에게 도달하고 있습니다)" },
+            ["（終了コード {0}）"] = new[] { "（退出代码 {0}）", " (exit code {0})", " (종료 코드 {0})" },
+            ["MediaMTX が壊れています。アプリを起動し直してください"] = new[] { "MediaMTX 已损坏。请重新启动应用", "MediaMTX is damaged. Please restart the app", "MediaMTX가 손상되었습니다. 앱을 다시 시작하세요" },
             ["ルーターのポート開放ができていない可能性があります"] = new[] { "路由器可能还没有开放端口", "Port forwarding on the router may not be set up", "라우터 포트 개방이 안 되어 있을 수 있습니다" },
             ["ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）"] = new[] { "ℹ 视频为 {0}。部分观看者的电脑可能只有声音、画面全黑（最稳妥的是 H.264）", "ℹ Video is {0}. On some viewers' PCs there may be audio but a black screen (H.264 is the safe choice)", "ℹ 영상이 {0}입니다. 시청자 PC에 따라 소리만 나오고 화면이 검게 나올 수 있습니다 (확실한 것은 H.264)" },
             ["この PC から見るには、仮想アダプターが必要です。下の「仮想アダプターを追加する」を押してください（UAC が 1 回出ます）"] = new[] { "要在本机观看，需要虚拟网卡。请点击下方的「添加虚拟网卡」（会出现 1 次 UAC）", "To watch on this PC, a virtual adapter is needed. Click \"Add virtual adapter\" below (one UAC prompt)", "이 PC에서 보려면 가상 어댑터가 필요합니다. 아래의 「가상 어댑터 추가」를 누르세요 (UAC가 1번 뜹니다)" },
