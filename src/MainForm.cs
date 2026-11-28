@@ -239,7 +239,8 @@ namespace VrcStreamServer
             else if (settings?.SelfGlobal == true && lblSelf.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("この PC から見る設定に問題があります")); color = Warn; }
             else if (server != null && videoCodec != null && videoCodec != "H264") { text = L.F("ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）", videoCodec == "H265" ? "H.265 (HEVC)" : videoCodec); color = Warn; }
             else if (reachAt != null) { text = L.T("✔ 準備OK：URL を VRChat に貼れば見られます"); color = Ok; }
-            else { text = L.T("✔ 動いています（外から届くかは、外から接続が来ると確認できます）"); color = Ok; }
+            else if (upnpMode == UpnpMode.Mapped) { text = L.T("✔ 動いています（外から届くかは、外から接続が来ると確認できます）"); color = Ok; }
+            else { text = L.F("ℹ 動いています。ルーターでポート開放（TCP {0} → {1}）がまだなら、してください。外から接続が来ると「✔ 準備OK」になります", settings?.RtspPort, net?.LanIp ?? "?"); color = SystemColors.ControlText; }
             lblHealth.Text = text; lblHealth.ForeColor = color;
         }
 
