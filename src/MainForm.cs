@@ -109,32 +109,42 @@ namespace VrcStreamServer
             Controls.Add(head);
 
             // ---- ホーム
-            var home = Column(tabHome);
+            // ホームは、上の 3 つを必要な高さで並べ、残りの高さを全部「見ている人」に使う（スクロールしないで済むように）
+            var home = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            home.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int r = 0; r < 3; r++) home.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            home.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tabHome.Controls.Add(home);
+            tabHome.AutoScrollMinSize = new Size(0, 450);   // 窓をとても小さくしたときだけスクロール
             var gObs = Group(L.T("① OBS に貼り付ける（設定 → 配信 → サービス：カスタム）"), out var tObs);
             txtObsServer = AddCopyRow(tObs, L.T("サーバー"));
             txtObsKey = AddCopyRow(tObs, L.T("ストリームキー"));
             AddNote(tObs, L.T("出力：NVENC（H.264 推奨）、CBR、キーフレーム 1 秒、B フレーム 0、音声 AAC 320kbps"));
-            home.Controls.Add(gObs);
+            home.Controls.Add(gObs, 0, 0);
 
             var gGo = Group(L.T("② 上の「サーバー起動」を押して、OBS で配信を開始する"), out var tGo);
             lblInput = AddValueRow(tGo, L.T("入力（OBS）"), "---");
-            home.Controls.Add(gGo);
+            home.Controls.Add(gGo, 0, 1);
 
             var gUrl = Group(L.T("③ VRChat の動画プレイヤーにこの URL を貼る"), out var tUrl);
             txtUrlWan = AddCopyRow(tUrl, "URL");
             AddNote(tUrl, L.T("見る人は VRChat の設定で「Allow Untrusted URLs」を ON。Public インスタンスでは再生できません。"));
-            home.Controls.Add(gUrl);
+            home.Controls.Add(gUrl, 0, 2);
 
             var gStat = Group(L.T("見ている人"), out var tStat);
-            lvViewers = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, Height = 110, Dock = DockStyle.Fill };
+            lvViewers = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, MinimumSize = new Size(0, 70), Dock = DockStyle.Fill };
             lvViewers.Columns.Add(L.T("視聴者（接続元）"), 240);
             lvViewers.Columns.Add(L.T("送信 Mbps"), 120, HorizontalAlignment.Right);
             lvViewers.Columns.Add(L.T("状態"), 260);
             tStat.Controls.Add(lvViewers, 0, tStat.RowCount); tStat.SetColumnSpan(lvViewers, 3); tStat.RowCount++;
             lblTotal = AddValueRow(tStat, L.T("送信合計"), "---");
             lblAdvice = AddValueRow(tStat, L.T("OBS の目安"), "---");
-            AddNote(tStat, L.T("上りの使用量 = ビットレート × 視聴人数（200Mbps × 5人 = 1Gbps）。回線の上り速度を超えると全員が止まります。"));
-            home.Controls.Add(gStat);
+            gStat.Dock = DockStyle.Fill; gStat.AutoSize = false;
+            tStat.AutoSize = false;
+            tStat.RowStyles.Clear();
+            tStat.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 一覧が残りの高さを使う
+            for (int r = 1; r < tStat.RowCount; r++) tStat.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            home.Controls.Add(gStat, 0, 3);
 
             // ---- ネットワーク
             var netCol = Column(tabNet);
