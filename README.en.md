@@ -21,7 +21,8 @@ You're done when the top line shows **"✔ Ready"**. If **"⚠"** appears, follo
 - **Port forwarding on your router is required** (only for the streamer; viewers need nothing). It won't work on lines that can't forward ports (CGNAT, etc.)
 - **Viewers must turn ON "Allow Untrusted URLs"** in VRChat settings. Use Friends+ or Invite instances (Public instances can't play it)
 - **Keep upload speed > bitrate × number of viewers.** Otherwise everyone stalls
-- Recommended OBS settings: H.264, CBR, keyframe interval 1 s, B-frames 0
+- **Use H.264 for video** (select an H.264 encoder in OBS). With H.265 (HEVC) or AV1, viewers may hear the audio but see only a black screen
+- Other recommended OBS settings: CBR, keyframe interval 1 s, B-frames 0
 
 ## More
 

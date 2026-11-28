@@ -54,7 +54,7 @@ Port forwarding on your router is required for viewers over the internet. Viewer
 
 - Settings → Stream: Service "Custom", Server `rtmp://127.0.0.1/live`, Stream key: copy it from the app (including `?user=obs&pass=...`)
 - Settings → Output (Output Mode: Advanced) → Streaming
-  - Encoder: NVIDIA NVENC (switch between H.264 / HEVC / AV1 in OBS; nothing to change on the server)
+  - Encoder: NVIDIA NVENC (choose H.264)
   - Rate control: CBR. Raise the bitrate step by step: 20000 → 50000 → 100000 → 200000 Kbps
   - Keyframe interval: 1 s, B-frames: 0 (for low latency)
 - Audio: AAC 320 kbps
@@ -64,10 +64,10 @@ Port forwarding on your router is required for viewers over the internet. Viewer
 | | Server relay | Viewer playback |
 |---|---|---|
 | H.264 | Verified | Everyone can play it (recommended) |
-| HEVC | Verified | Not verified. Viewers probably need "HEVC Video Extensions" |
-| AV1 | Verified | Not verified. Viewers probably need "AV1 Video Extension" and a GPU with AV1 decoding |
+| HEVC | Verified | **Don't use.** Viewers may hear audio but see a black screen |
+| AV1 | Verified | **Don't use.** Viewers may hear audio but see a black screen |
 
-If you use HEVC/AV1, check in VRChat that everyone can see it first. If anyone cannot, go back to H.264.
+**Use H.264.** HEVC/AV1 only show video if the viewer's PC has a decoder (extension or supported GPU). If there is audio but a black screen, switch back to H.264.
 
 ## Watching from this PC with the internet URL (one URL for everyone)
 
