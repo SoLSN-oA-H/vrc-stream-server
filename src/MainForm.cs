@@ -47,6 +47,18 @@ namespace VrcStreamServer
 
         static readonly Color Ok = Color.FromArgb(0, 128, 60), Bad = Color.FromArgb(200, 40, 40), Warn = Color.FromArgb(190, 110, 0);
 
+        // Windows 11 のウィンドウの枠を水色にする（Windows 10 では何も起きない）
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        const int DWMWA_BORDER_COLOR = 34;
+        static readonly Color Accent = Color.FromArgb(90, 185, 235);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { int c = Accent.R | (Accent.G << 8) | (Accent.B << 16); DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref c, 4); } catch { }
+        }
+
         public MainForm()
         {
             // 古い版（exe と同じフォルダに設定があった）からの引き継ぎ
