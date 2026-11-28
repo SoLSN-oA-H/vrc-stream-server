@@ -148,7 +148,7 @@ namespace VrcStreamServer
             lvViewers.Columns.Add(L.T("視聴者（接続元）"), 175);
             lvViewers.Columns.Add(L.T("地域"), 175);
             lvViewers.Columns.Add(L.T("回線"), 250);
-            lvViewers.Columns.Add(L.T("速度 Mbps"), 100, HorizontalAlignment.Right);
+            lvViewers.Columns.Add("Mbps", 100, HorizontalAlignment.Right);
             lvViewers.Columns.Add(L.T("状態"), 200);
             lvViewers.Resize += (s, e) => FitViewerColumns();
             tStat.Controls.Add(lvViewers, 0, tStat.RowCount); tStat.SetColumnSpan(lvViewers, 3); tStat.RowCount++;
@@ -710,14 +710,16 @@ namespace VrcStreamServer
             }
         }
 
-        // 一覧の最後の列（状態）を、残りの幅いっぱいにする
+        // 一覧の列の幅を、一覧の幅に合わせて割り振る（横スクロールを出さない）
+        static readonly double[] ViewerColShare = { 0.20, 0.19, 0.31, 0.10, 0.20 };
         void FitViewerColumns()
         {
             if (lvViewers == null || lvViewers.Columns.Count < 5) return;
+            int total = lvViewers.ClientSize.Width - 4;
+            if (total < 200) return;
             int used = 0;
-            for (int i = 0; i < 4; i++) used += lvViewers.Columns[i].Width;
-            int w = lvViewers.ClientSize.Width - used - 4;
-            if (w > 120) lvViewers.Columns[4].Width = w;
+            for (int i = 0; i < 4; i++) { int w = (int)(total * ViewerColShare[i]); lvViewers.Columns[i].Width = w; used += w; }
+            lvViewers.Columns[4].Width = total - used;
         }
 
         // 回線の種類（VPN・データセンター・モバイル）を IP から推定した説明
