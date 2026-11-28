@@ -475,7 +475,7 @@ namespace VrcStreamServer
     public static class Donate
     {
         public const string GitHubSponsors = "";   // 承認されたら：https://github.com/sponsors/SoLSN-oA-H
-        public const string KoFi = "";     // 例：https://ko-fi.com/xxxx
+        public const string KoFi = "https://ko-fi.com/SoL5noAH";     // 例：https://ko-fi.com/xxxx
         public const string Afdian = "";   // 例：https://afdian.com/a/xxxx
         public static bool Any => All.Length > 0;
         public static string[] All => new[] { GitHubSponsors, KoFi, Afdian }.Where(IsSafe).ToArray();
