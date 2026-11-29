@@ -35,11 +35,11 @@ namespace VrcStreamServer
         public static Color ButtonBack => Dark ? Color.FromArgb(55, 55, 55) : SystemColors.Control;
         public static Color Line => Dark ? Color.FromArgb(85, 85, 85) : SystemColors.ControlDark;
         public static Color Fore => Dark ? Color.FromArgb(230, 230, 230) : SystemColors.ControlText;
-        public static Color Dim => Dark ? Color.FromArgb(160, 160, 160) : Color.DimGray;
-        public static Color Ok => Dark ? Color.FromArgb(80, 200, 120) : Color.FromArgb(0, 128, 60);
-        public static Color Bad => Dark ? Color.FromArgb(255, 110, 110) : Color.FromArgb(200, 40, 40);
-        public static Color Warn => Dark ? Color.FromArgb(240, 170, 60) : Color.FromArgb(190, 110, 0);
-        public static Color Heart => Dark ? Color.FromArgb(255, 120, 150) : Color.FromArgb(214, 69, 100);
+        public static Color Dim => Dark ? Color.FromArgb(160, 160, 160) : Color.FromArgb(90, 90, 90);
+        public static Color Ok => Dark ? Color.FromArgb(80, 200, 120) : Color.FromArgb(0, 110, 50);
+        public static Color Bad => Dark ? Color.FromArgb(255, 110, 110) : Color.FromArgb(190, 30, 30);
+        public static Color Warn => Dark ? Color.FromArgb(240, 170, 60) : Color.FromArgb(150, 85, 0);
+        public static Color Heart => Dark ? Color.FromArgb(255, 120, 150) : Color.FromArgb(180, 35, 80);
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
