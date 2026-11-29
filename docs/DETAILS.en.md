@@ -25,7 +25,7 @@ OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ friends' VRChat video
 - Settings and data are stored in `%LOCALAPPDATA%\VrcStreamServer` (`settings.json` contains a password; do not share it)
 - To change the URL, use "Regenerate key" on the **Details** tab
 
-Port forwarding on your router is required for viewers over the internet. Viewers themselves do not need to do anything. It does not work on lines where port forwarding is impossible (CGNAT, many mobile lines, etc.).
+Port forwarding on your router is required for viewers over the internet (if the router supports UPnP the app does it automatically; otherwise set it up by hand in the router's settings page). Viewers themselves do not need to do anything. It does not work on lines where port forwarding is impossible (CGNAT, many mobile lines, etc.).
 
 ### Screen layout
 

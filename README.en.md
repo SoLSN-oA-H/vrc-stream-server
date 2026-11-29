@@ -8,7 +8,7 @@ Stream OBS from your own Windows PC to your friends in VRChat with low latency.
 
 > [!IMPORTANT]
 > ### ⚠ Read this before you start
-> 1. **You must set up port forwarding on your router.** Without it, nobody can watch over the internet (viewers don't need to do anything)
+> 1. **Port forwarding on your router is required.** If your router supports UPnP, the app does it automatically. If not, set it up by hand in your router's settings page. Without it, nobody can watch over the internet (viewers don't need to do anything)
 > 2. **It does not work on lines that can't forward ports** (shared apartment lines, mobile lines / CGNAT, etc.)
 > 3. **Viewers must turn ON "Allow Untrusted URLs"** in VRChat settings. Public instances can't play it
 > 4. **Use H.264 for video in OBS.** With H.265 (HEVC) or AV1, viewers may hear the audio but see only a black screen
@@ -17,7 +17,7 @@ Stream OBS from your own Windows PC to your friends in VRChat with low latency.
 
 <img src="docs/screenshot.en.png" width="640" alt="Screenshot">
 
-- **One exe, one button**: no installation. Firewall and router (UPnP) setup is automatic
+- **One exe, one button**: no installation. Firewall setup is automatic, and so is the router if it supports UPnP
 - **No bitrate cap**: set any bitrate you like in OBS and stream in high quality (the only limit is network speed)
 - **See your viewers at a glance**: speed, packet loss, country and network (VPN / accelerator guess) for each viewer, plus the bitrate to lower to
 - **Same URL for you and your friends**: add a virtual adapter with one button and watch the internet URL from this PC too
