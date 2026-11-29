@@ -47,7 +47,7 @@
 
 ## 支持
 
-如果这个应用对你有帮助，欢迎在 [Ko-fi](https://ko-fi.com/SoL5noAH) 支持我（也可以通过应用里的「♥ 支持作者」按钮打开）。
+如果这个应用对你有帮助，欢迎在 [爱发电](https://afdian.com/a/SoL5noAH)（支付宝・微信支付）或 [Ko-fi](https://ko-fi.com/SoL5noAH)（信用卡・PayPal）支持我（也可以通过应用里的「♥ 支持作者」按钮打开）。
 
 ## 许可证
 

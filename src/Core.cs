@@ -476,7 +476,7 @@ namespace VrcStreamServer
     {
         public const string GitHubSponsors = "";   // 承認されたら：https://github.com/sponsors/SoLSN-oA-H
         public const string KoFi = "https://ko-fi.com/SoL5noAH";     // 例：https://ko-fi.com/xxxx
-        public const string Afdian = "";   // 例：https://afdian.com/a/xxxx
+        public const string Afdian = "https://afdian.com/a/SoL5noAH";   // 例：https://afdian.com/a/xxxx
         public static bool Any => All.Length > 0;
         public static string[] All => new[] { GitHubSponsors, KoFi, Afdian }.Where(IsSafe).ToArray();
         // https の決まったサイトだけ開く（ほかのものを開かないように）

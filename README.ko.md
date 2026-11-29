@@ -47,7 +47,7 @@
 
 ## 후원
 
-이 앱이 도움이 되었다면 [Ko-fi](https://ko-fi.com/SoL5noAH)에서 후원해 주시면 기쁘겠습니다 (앱의 「♥ 후원하기」 버튼으로도 열 수 있습니다).
+이 앱이 도움이 되었다면 [Ko-fi](https://ko-fi.com/SoL5noAH) (카드・PayPal) 또는 [爱发电](https://afdian.com/a/SoL5noAH) (Alipay・WeChat Pay)에서 후원해 주시면 기쁘겠습니다 (앱의 「♥ 후원하기」 버튼으로도 열 수 있습니다).
 
 ## 라이선스
 

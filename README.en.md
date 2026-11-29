@@ -47,7 +47,7 @@ You're done when the top line shows **"✔ Ready"**. If **"⚠"** appears, follo
 
 ## Support
 
-If this app helps you, you can support me on [Ko-fi](https://ko-fi.com/SoL5noAH) (also from the "♥ Support" button in the app).
+If this app helps you, you can support me on [Ko-fi](https://ko-fi.com/SoL5noAH) (card / PayPal) or [Afdian](https://afdian.com/a/SoL5noAH) (Alipay / WeChat Pay) (also from the "♥ Support" button in the app).
 
 ## License
 
