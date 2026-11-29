@@ -45,6 +45,11 @@
 
 [詳しい説明](docs/DETAILS.md)：画面の各項目、OBS の設定、自分も同じ URL で見る方法、中国の視聴者、トラブル対処、ビルド方法
 
+## 開発者を支援
+
+- [Ko-fi](https://ko-fi.com/SoL5noAH)（クレジットカード・PayPal）
+- [爱发电](https://afdian.com/a/SoL5noAH)（支付宝・微信支付）
+
 ## ライセンス
 
 非商用なら自由に使える・改造できる・配れる。**商用利用は禁止。改造版を配るときはソース公開が必須。**（[LICENSE](LICENSE)、同梱の MediaMTX は [MIT](THIRD-PARTY-NOTICES.md)）

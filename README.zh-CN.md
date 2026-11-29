@@ -45,6 +45,11 @@
 
 [详细说明](docs/DETAILS.zh-CN.md)：界面各项目、OBS 设置、自己也用同一 URL 观看的方法、中国的观看者、故障排除、构建方法
 
+## 支持开发者
+
+- [爱发电](https://afdian.com/a/SoL5noAH)（支付宝・微信支付）
+- [Ko-fi](https://ko-fi.com/SoL5noAH)（信用卡・PayPal）
+
 ## 许可证
 
 非商用可以自由使用、修改和分发。**禁止商用。分发修改版时必须公开源码。**（[LICENSE](LICENSE)，内置的 MediaMTX 为 [MIT](THIRD-PARTY-NOTICES.md)）

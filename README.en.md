@@ -45,6 +45,11 @@ You're done when the top line shows **"✔ Ready"**. If **"⚠"** appears, follo
 
 [Details](docs/DETAILS.en.md): every screen item, OBS settings, watching with the same URL yourself, viewers in China, troubleshooting, building
 
+## Support the developer
+
+- [Ko-fi](https://ko-fi.com/SoL5noAH) (credit card, PayPal)
+- [爱发电 (Afdian)](https://afdian.com/a/SoL5noAH) (Alipay, WeChat Pay)
+
 ## License
 
 Free to use, modify and share for noncommercial purposes. **No commercial use. Modified versions must publish their source.** ([LICENSE](LICENSE); bundled MediaMTX is [MIT](THIRD-PARTY-NOTICES.md))

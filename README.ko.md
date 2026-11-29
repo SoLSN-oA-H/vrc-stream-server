@@ -45,6 +45,11 @@
 
 [자세한 설명](docs/DETAILS.ko.md): 화면 항목, OBS 설정, 나도 같은 URL로 보는 방법, 중국 시청자, 문제 해결, 빌드 방법
 
+## 개발자 후원
+
+- [Ko-fi](https://ko-fi.com/SoL5noAH)(신용카드・PayPal)
+- [爱发电](https://afdian.com/a/SoL5noAH)(알리페이・위챗페이)
+
 ## 라이선스
 
 비상업적 목적이라면 자유롭게 사용·수정·배포할 수 있습니다. **상업적 이용 금지. 수정 버전을 배포할 때는 소스 공개 필수.** ([LICENSE](LICENSE), 내장된 MediaMTX는 [MIT](THIRD-PARTY-NOTICES.md))
