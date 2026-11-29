@@ -119,9 +119,30 @@ namespace VrcStreamServer
                     if (c is TabPage tp) { tp.UseVisualStyleBackColor = false; tp.BackColor = Back; }
                     if (c.ForeColor == SystemColors.ControlText) c.ForeColor = Fore;
                     if (c is ScrollableControl sc && sc.AutoScroll) Native(c);
+                    if (c is GroupBox gb && Dark) gb.Paint += PaintGroup;
                     break;
             }
             foreach (Control k in c.Controls) One(k);
+        }
+
+        // 枠の見出しは Windows が文字色を無視して暗い色で描くので、ダークのときは上から描き直す
+        static void PaintGroup(object sender, PaintEventArgs e)
+        {
+            var gb = (GroupBox)sender;
+            var g = e.Graphics;
+            g.Clear(gb.BackColor);
+            var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var ts = TextRenderer.MeasureText(g, gb.Text, gb.Font, Size.Empty, flags);
+            int top = ts.Height / 2;
+            using (var pen = new Pen(Line))
+            {
+                g.DrawLine(pen, 0, top, 6, top);
+                g.DrawLine(pen, 10 + ts.Width + 2, top, gb.Width - 1, top);
+                g.DrawLine(pen, 0, top, 0, gb.Height - 1);
+                g.DrawLine(pen, gb.Width - 1, top, gb.Width - 1, gb.Height - 1);
+                g.DrawLine(pen, 0, gb.Height - 1, gb.Width - 1, gb.Height - 1);
+            }
+            TextRenderer.DrawText(g, gb.Text, gb.Font, new Point(10, 0), Fore, flags);
         }
 
         // 一覧の見出しは Windows が白で描くので、自分で描く

@@ -109,6 +109,8 @@ namespace VrcStreamServer
             cboTheme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130, Anchor = AnchorStyles.Right, Margin = new Padding(3, 10, 3, 3) };
             cboTheme.Items.AddRange(new object[] { L.T("Windows に合わせる"), L.T("ライト"), L.T("ダーク") });
             cboTheme.SelectedIndex = Math.Max(0, Array.IndexOf(Th.Modes, Th.Mode));
+            // 一番長い項目（「Windows に合わせる」など）が切れない幅にする
+            cboTheme.Width = cboTheme.Items.Cast<object>().Max(o => TextRenderer.MeasureText(o.ToString(), Font).Width) + SystemInformation.VerticalScrollBarWidth + 12;
             cboTheme.SelectedIndexChanged += (s, e) => OnThemeChanged();
             btnStart = new Button { Text = L.T("サーバー起動"), AutoSize = true, Enabled = false, Padding = new Padding(18, 8, 18, 8), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold) };
             btnStart.Click += async (s, e) => { if (server == null) await StartServerAsync(); else StopServer(); };
