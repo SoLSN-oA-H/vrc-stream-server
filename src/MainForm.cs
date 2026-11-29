@@ -115,7 +115,7 @@ namespace VrcStreamServer
             btnStart = new Button { Text = L.T("サーバー起動"), AutoSize = true, Enabled = false, Padding = new Padding(18, 8, 18, 8), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold) };
             btnStart.Click += async (s, e) => { if (server == null) await StartServerAsync(); else StopServer(); };
             // 作者への支援：押すと Ko-fi（カード・PayPal）と 爱发电（支付宝・微信）を選べる。中文のときは 爱发电 を上に
-            var btnDonate = new Button { Text = L.T("♥ 開発者を支援"), AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3), ForeColor = Th.Heart, Visible = Donate.Any, FlatStyle = FlatStyle.System };
+            var btnDonate = new Button { Text = L.T("♥ 開発者を支援"), AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3), ForeColor = Th.Heart, Visible = Donate.Any };
             var menu = new ContextMenuStrip();
             var kofi = new ToolStripMenuItem(L.T("Ko-fi（クレジットカード・PayPal）"), null, (s, e) => Donate.Open(Donate.KoFi)) { Visible = Donate.IsSafe(Donate.KoFi) };
             var afd = new ToolStripMenuItem(L.T("爱发电（支付宝・微信支付）"), null, (s, e) => Donate.Open(Donate.Afdian)) { Visible = Donate.IsSafe(Donate.Afdian) };
