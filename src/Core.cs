@@ -25,6 +25,7 @@ namespace VrcStreamServer
         public string Adapter = "";   // 使うネットワーク（アダプター名）。空なら自動
         public bool SelfGlobal = true; // この PC でもインターネット越しの URL で見る（仮想アダプターにグローバル IP を付ける）
         public string Lang = "";       // 表示言語（ja / zh / en / ko）。空なら Windows の言語から選ぶ
+        public string Theme = "";      // 画面の明るさ（light / dark）。空なら Windows の設定に合わせる
 
         // 画面を作る前に言語だけ読む。設定ファイルがあるのに言語がない（古い版）なら日本語、ファイルがなければ Windows の言語
         public static string PeekLang(string path)
@@ -36,6 +37,18 @@ namespace VrcStreamServer
                 return d.TryGetValue("lang", out var v) && v is string s && s.Length > 0 ? s : "ja";
             }
             catch { return L.Detect(); }
+        }
+
+        // 画面を作る前に明るさだけ読む
+        public static string PeekTheme(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return "";
+                var d = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8));
+                return d.TryGetValue("theme", out var v) && v is string s ? s : "";
+            }
+            catch { return ""; }
         }
 
         public static string NewRandom(int len)
@@ -65,6 +78,7 @@ namespace VrcStreamServer
                         Adapter = d.ContainsKey("adapter") ? (d["adapter"] as string ?? "") : "",
                         SelfGlobal = !d.ContainsKey("selfGlobal") || (d["selfGlobal"] is bool sg && sg),
                         Lang = d.ContainsKey("lang") ? (d["lang"] as string ?? "") : "",
+                        Theme = d.ContainsKey("theme") ? (d["theme"] as string ?? "") : "",
                         ApiPass = d.ContainsKey("apiPass") ? d["apiPass"] as string : null,
                     };
                     // 値は MediaMTX の設定ファイル（YAML）にそのまま入るので、作った形（英小文字と数字）以外は受け付けない
@@ -90,7 +104,7 @@ namespace VrcStreamServer
 
         public void Save(string path)
         {
-            var d = new Dictionary<string, object> { ["streamKey"] = StreamKey, ["publishPass"] = PublishPass, ["apiPass"] = ApiPass ?? "", ["rtspPort"] = RtspPort, ["adapter"] = Adapter ?? "", ["selfGlobal"] = SelfGlobal, ["lang"] = Lang ?? "" };
+            var d = new Dictionary<string, object> { ["streamKey"] = StreamKey, ["publishPass"] = PublishPass, ["apiPass"] = ApiPass ?? "", ["rtspPort"] = RtspPort, ["adapter"] = Adapter ?? "", ["selfGlobal"] = SelfGlobal, ["lang"] = Lang ?? "", ["theme"] = Theme ?? "" };
             // 書きかけのファイルを残さないよう、別名に書いてから置き換える
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));

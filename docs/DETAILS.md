@@ -13,7 +13,7 @@ OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ 友達の VRChat 動�
 ## かんたんな使い方
 
 1. `VrcStreamServer.exe` を好きな場所に置いて起動する（インストール不要。MediaMTX も中に入っている。.NET Framework 4.8 は Windows 10/11 に最初から入っている）。[Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases) からダウンロードできる
-2. 右上で言語を選ぶ（日本語・中文・English・한국어。最初は Windows の言語）
+2. 右上で言語を選ぶ（日本語・中文・English・한국어。最初は Windows の言語）。その左で画面の明るさ（Windows に合わせる・ライト・ダーク）も選べる
 3. 「ホーム」タブの 3 ステップに従う
    1. **① OBS に貼り付ける**：サーバーとストリームキーを「コピー」して、OBS の 設定 → 配信 → サービス「カスタム」に貼る
    2. **② 「サーバー起動」を押して、OBS で配信を開始する**（初回だけ、ファイアウォールの設定で UAC が出るので「はい」）

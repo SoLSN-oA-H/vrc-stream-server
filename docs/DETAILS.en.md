@@ -13,7 +13,7 @@ OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ friends' VRChat video
 ## Quick start
 
 1. Put `VrcStreamServer.exe` anywhere and run it (no installation; MediaMTX is bundled inside; .NET Framework 4.8 is preinstalled on Windows 10/11). Download it from [Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases)
-2. Choose a language at the top right (日本語 / 中文 / English / 한국어; defaults to your Windows language)
+2. Choose a language at the top right (日本語 / 中文 / English / 한국어; defaults to your Windows language). The box to its left picks the theme (Match Windows / Light / Dark)
 3. Follow the 3 steps on the **Home** tab
    1. **① Paste into OBS**: "Copy" the server and stream key, and paste them into OBS → Settings → Stream → Service "Custom"
    2. **② Press "Start server", then start streaming in OBS** (the first time, a UAC prompt appears for the firewall setting; choose "Yes")

@@ -37,7 +37,7 @@ namespace VrcStreamServer
         Button btnStart, btnPort, btnPortList, btnNewKey, btnFolder, btnRules;
         TextBox txtObsServer, txtObsKey, txtUrlWan, txtUrlLan, txtLog, txtPort;
         ListView lvViewers;
-        ComboBox cboNet, cboLang;
+        ComboBox cboNet, cboLang, cboTheme;
         Label lblAdvice;
         CheckBox chkSelf;
         Label lblSelf;
@@ -46,7 +46,9 @@ namespace VrcStreamServer
         TabPage tabHome, tabNet, tabMore;
         System.Windows.Forms.Timer timer;
 
-        static readonly Color Ok = Color.FromArgb(0, 128, 60), Bad = Color.FromArgb(200, 40, 40), Warn = Color.FromArgb(190, 110, 0);
+        static Color Ok => Th.Ok;
+        static Color Bad => Th.Bad;
+        static Color Warn => Th.Warn;
 
         // Windows 11 のウィンドウの枠を水色にする（Windows 10 では何も起きない）
         [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
@@ -58,12 +60,14 @@ namespace VrcStreamServer
         {
             base.OnHandleCreated(e);
             try { int c = Accent.R | (Accent.G << 8) | (Accent.B << 16); DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref c, 4); } catch { }
+            Th.TitleBar(this);
         }
 
         public MainForm()
         {
             try { Directory.CreateDirectory(root); } catch { }
             L.Set(Settings.PeekLang(SettingsPath));
+            Th.Set(Settings.PeekTheme(SettingsPath));
 
             Text = "VRC Stream Server " + Application.ProductVersion;
             Font = new Font(L.FontName, 9.5f);
@@ -78,6 +82,9 @@ namespace VrcStreamServer
             timer.Tick += (s, e) => PollStatus();
             Shown += async (s, e) => await PrepareAsync();
             FormClosing += (s, e) => StopServer();
+            // 「Windows に合わせる」のときは、Windows 側でライト／ダークを切り替えたら追いかける
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsThemeChanged;
+            FormClosed += (s, e) => Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsThemeChanged;
         }
 
         // ================================================================ UI 構築
@@ -85,22 +92,28 @@ namespace VrcStreamServer
         void BuildUi()
         {
             // ---- 見出し
-            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 5, Padding = new Padding(10, 8, 10, 0) };
+            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 6, Padding = new Padding(10, 8, 10, 0) };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             lblState = new Label { Text = L.T("準備中"), AutoSize = true, Font = new Font(Font.FontFamily, 16f, FontStyle.Bold), Margin = new Padding(3, 6, 12, 3) };
-            lblProgress = new Label { Text = "", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.DimGray };
+            lblProgress = new Label { Text = "", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Th.Dim };
             cboLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120, Anchor = AnchorStyles.Right, Margin = new Padding(3, 10, 10, 3) };
             cboLang.Items.AddRange(L.Names);
             cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Codes, L.Lang));
             cboLang.SelectedIndexChanged += (s, e) => OnLanguageChanged();
+            // 画面の明るさ：Windows に合わせる／ライト／ダーク
+            cboTheme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130, Anchor = AnchorStyles.Right, Margin = new Padding(3, 10, 3, 3) };
+            cboTheme.Items.AddRange(new object[] { L.T("Windows に合わせる"), L.T("ライト"), L.T("ダーク") });
+            cboTheme.SelectedIndex = Math.Max(0, Array.IndexOf(Th.Modes, Th.Mode));
+            cboTheme.SelectedIndexChanged += (s, e) => OnThemeChanged();
             btnStart = new Button { Text = L.T("サーバー起動"), AutoSize = true, Enabled = false, Padding = new Padding(18, 8, 18, 8), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold) };
             btnStart.Click += async (s, e) => { if (server == null) await StartServerAsync(); else StopServer(); };
             // 作者への支援：押すと Ko-fi（カード・PayPal）と 爱发电（支付宝・微信）を選べる。中文のときは 爱发电 を上に
-            var btnDonate = new Button { Text = L.T("♥ 開発者を支援"), AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3), ForeColor = Color.FromArgb(214, 69, 100), Visible = Donate.Any, FlatStyle = FlatStyle.System };
+            var btnDonate = new Button { Text = L.T("♥ 開発者を支援"), AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3), ForeColor = Th.Heart, Visible = Donate.Any, FlatStyle = FlatStyle.System };
             var menu = new ContextMenuStrip();
             var kofi = new ToolStripMenuItem(L.T("Ko-fi（クレジットカード・PayPal）"), null, (s, e) => Donate.Open(Donate.KoFi)) { Visible = Donate.IsSafe(Donate.KoFi) };
             var afd = new ToolStripMenuItem(L.T("爱发电（支付宝・微信支付）"), null, (s, e) => Donate.Open(Donate.Afdian)) { Visible = Donate.IsSafe(Donate.Afdian) };
@@ -109,12 +122,12 @@ namespace VrcStreamServer
             if (L.Lang == "zh") menu.Items.AddRange(new ToolStripItem[] { afd, kofi }); else menu.Items.AddRange(new ToolStripItem[] { kofi, afd });
             // 支援先が 1 つだけなら、メニューを出さずにそのまま開く
             btnDonate.Click += (s, e) => { if (Donate.All.Length == 1) Donate.Open(Donate.All[0]); else menu.Show(btnDonate, new Point(0, btnDonate.Height)); };
-            head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(btnDonate, 2, 0); head.Controls.Add(cboLang, 3, 0); head.Controls.Add(btnStart, 4, 0);
+            head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(btnDonate, 2, 0); head.Controls.Add(cboTheme, 3, 0); head.Controls.Add(cboLang, 4, 0); head.Controls.Add(btnStart, 5, 0);
 
             lblHealth = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(16, 8, 10, 0), Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), Text = "" };
             lblHealth.Resize += (s, e) => FitHealth();
 
-            tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
+            tabs = new ThemedTabs { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
             tabHome = new TabPage(L.T("ホーム")) { AutoScroll = true, Padding = new Padding(8) };
             tabNet = new TabPage(L.T("ネットワーク")) { AutoScroll = true, Padding = new Padding(8) };
             tabMore = new TabPage(L.T("詳細")) { Padding = new Padding(8) };
@@ -174,7 +187,7 @@ namespace VrcStreamServer
             AddControlRow(tNet, L.T("使うネットワーク"), cboNet);
             lblLine = AddValueRow(tNet, L.T("回線"), "---");
             var portPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-            txtPort = new TextBox { Text = "---", ReadOnly = true, Width = 70, BackColor = Color.White, Font = new Font("Consolas", 10f), Margin = new Padding(3, 4, 3, 3) };
+            txtPort = new TextBox { Text = "---", ReadOnly = true, Width = 70, BackColor = Th.Box, Font = new Font("Consolas", 10f), Margin = new Padding(3, 4, 3, 3) };
             var btnCopyPort = new Button { Text = L.T("コピー"), AutoSize = true, Margin = new Padding(3, 3, 12, 3) };
             btnCopyPort.Click += (s, e) => { if (int.TryParse(txtPort.Text, out _)) { try { Clipboard.SetText(txtPort.Text); Flash(btnCopyPort); } catch { } } };
             btnPort = new Button { Text = L.T("変更"), AutoSize = true, Enabled = false };
@@ -218,9 +231,12 @@ namespace VrcStreamServer
             btnFolder.Click += (s, e) => Process.Start(SysExe.Explorer, "\"" + root + "\"");
             buttons.Controls.AddRange(new Control[] { btnRules, btnNewKey, btnFolder });
             more.Controls.Add(buttons, 0, 0);
-            more.Controls.Add(new Label { Text = L.F("設定とデータの保存先：{0}", root), AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(3, 4, 3, 6) }, 0, 1);
-            txtLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9f), BackColor = Color.White };
+            more.Controls.Add(new Label { Text = L.F("設定とデータの保存先：{0}", root), AutoSize = true, ForeColor = Th.Dim, Margin = new Padding(3, 4, 3, 6) }, 0, 1);
+            txtLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9f), BackColor = Th.Box };
             more.Controls.Add(txtLog, 0, 2);
+
+            Th.Apply(this);
+            Th.Apply(menu);
         }
 
         // タブの中身を上から順に積む入れ物
@@ -248,6 +264,31 @@ namespace VrcStreamServer
             BeginInvoke((Action)RebuildUi);   // 選択中のコンボボックス自身を作り直すので、イベントが終わってから
         }
 
+        void OnThemeChanged()
+        {
+            string mode = Th.Modes[Math.Max(0, cboTheme.SelectedIndex)];
+            if (mode == Th.Mode) return;
+            Th.Set(mode);
+            if (settings != null) { settings.Theme = mode; settings.Save(SettingsPath); }
+            else try
+            {
+                var st = Settings.LoadOrCreate(SettingsPath, out _); st.Theme = mode; st.Save(SettingsPath);
+            }
+            catch { }
+            BeginInvoke((Action)RebuildUi);
+        }
+
+        void OnWindowsThemeChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (Th.Mode != "" || e.Category != Microsoft.Win32.UserPreferenceCategory.General) return;
+            UI(() =>
+            {
+                bool was = Th.Dark;
+                Th.Set("");
+                if (Th.Dark != was) RebuildUi();
+            });
+        }
+
         void RebuildUi()
         {
             int tab = tabs.SelectedIndex;
@@ -267,14 +308,16 @@ namespace VrcStreamServer
             btnStart.Enabled = startOn; btnPort.Enabled = portOn; btnNewKey.Enabled = keyOn; btnPortList.Enabled = listOn;
             btnStart.Text = server != null ? L.T("サーバー停止") : L.T("サーバー起動");
             ResumeLayout(true);
+            Th.TitleBar(this);
+            Invalidate(true);
 
-            if (!ready) { SetState(L.T("準備中"), Color.DimGray); lblProgress.Text = progress; UpdateHealth(); return; }
+            if (!ready) { SetState(L.T("準備中"), Th.Dim); lblProgress.Text = progress; UpdateHealth(); return; }
             mape = MapE.Detect(net?.Ipv6);   // 回線名を新しい言語で作り直す
             GeoLookup.Clear();
             PopulateNetworks();
             RefreshInfo();
             selfInit = true; chkSelf.Checked = settings.SelfGlobal; selfInit = false;
-            if (server == null) SetState(L.T("停止中"), Color.DimGray);
+            if (server == null) SetState(L.T("停止中"), Th.Dim);
             else SetState(L.T("配信待ち"), Warn);   // 次の状態取得（2 秒以内）で正しい表示に戻る
             UpdateReachLabels();
             UpdateHealth();
@@ -288,15 +331,15 @@ namespace VrcStreamServer
         {
             if (lblHealth == null) return;
             string text; Color color;
-            if (!ready) { text = L.T("準備中"); color = Color.DimGray; }
-            else if (server == null) { text = L.T("「サーバー起動」を押してください"); color = Color.DimGray; }
+            if (!ready) { text = L.T("準備中"); color = Th.Dim; }
+            else if (server == null) { text = L.T("「サーバー起動」を押してください"); color = Th.Dim; }
             else if (lblAdvice.ForeColor == Bad) { text = L.T("⚠ パケットロスしている人がいます。OBS のビットレートを下げてください"); color = Bad; }
             else if (lblFirewall.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("ファイアウォールが設定されていません")); color = Bad; }
             else if (settings?.SelfGlobal == true && lblSelf.ForeColor == Bad) { text = L.F("⚠ {0}（「ネットワーク」タブを確認してください）", L.T("この PC から見る設定に問題があります")); color = Warn; }
             else if (server != null && videoCodec != null && videoCodec != "H264") { text = L.F("ℹ 映像が {0} です。見る人の PC によっては、音だけ出て黒い画面になります（確実なのは H.264）", videoCodec == "H265" ? "H.265 (HEVC)" : videoCodec); color = Warn; }
             else if (reachAt != null) { text = L.T("✔ 準備OK：URL を VRChat に貼れば見られます"); color = Ok; }
             else if (upnpMode == UpnpMode.Mapped) { text = L.T("✔ 動いています（外から届くかは、外から接続が来ると確認できます）"); color = Ok; }
-            else { text = L.F("ℹ 動いています。ルーターでポート開放（TCP {0} → {1}）がまだなら、してください。外から接続が来ると「✔ 準備OK」になります", settings?.RtspPort, net?.LanIp ?? "?"); color = SystemColors.ControlText; }
+            else { text = L.F("ℹ 動いています。ルーターでポート開放（TCP {0} → {1}）がまだなら、してください。外から接続が来ると「✔ 準備OK」になります", settings?.RtspPort, net?.LanIp ?? "?"); color = Th.Fore; }
             if (lblHealth.Text != text) { lblHealth.Text = text; FitHealth(); }
             lblHealth.ForeColor = color;
         }
@@ -324,7 +367,7 @@ namespace VrcStreamServer
 
         TextBox AddCopyRow(TableLayoutPanel t, string label)
         {
-            var tb = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, BackColor = Color.White, Font = new Font("Consolas", 10f) };
+            var tb = new TextBox { ReadOnly = true, Dock = DockStyle.Fill, BackColor = Th.Box, Font = new Font("Consolas", 10f) };
             var b = new Button { Text = L.T("コピー"), AutoSize = true };
             b.Click += (s, e) =>
             {
@@ -355,7 +398,7 @@ namespace VrcStreamServer
 
         void AddNote(TableLayoutPanel t, string text)
         {
-            var l = new Label { Text = text, AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(700, 0), Margin = new Padding(3, 4, 3, 2) };
+            var l = new Label { Text = text, AutoSize = true, ForeColor = Th.Dim, MaximumSize = new Size(700, 0), Margin = new Padding(3, 4, 3, 2) };
             t.Controls.Add(l, 0, t.RowCount); t.SetColumnSpan(l, 3); t.RowCount++;
         }
 
@@ -392,7 +435,7 @@ namespace VrcStreamServer
         // ================================================================ 準備（起動時）
         async Task PrepareAsync()
         {
-            SetState(L.T("準備中"), Color.DimGray);
+            SetState(L.T("準備中"), Th.Dim);
             try
             {
                 await Task.Run(() =>
@@ -426,7 +469,7 @@ namespace VrcStreamServer
                 NetworkChange.NetworkAddressChanged += OnSystemNetworkChanged;
                 FormClosed += (s2, e2) => NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
                 RefreshInfo();
-                SetState(L.T("停止中"), Color.DimGray);
+                SetState(L.T("停止中"), Th.Dim);
                 Progress("");
                 btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = true;
                 btnPortList.Enabled = mape != null;
@@ -461,7 +504,7 @@ namespace VrcStreamServer
                 ? L.F("{0}（MAP-E：IPv4 を共有。使えるポートは {1} 区間）", mape.Name, mape.Ranges.Count) + (mape.Verified ? "" : L.T("　※ポート計算は未検証"))
                 : L.T("MAP-E ではない、または判別できない（通常はどのポートも使えます）");
             txtPort.Text = settings.RtspPort.ToString();
-            txtPort.ForeColor = (mape != null && !mape.Contains(settings.RtspPort)) ? Bad : SystemColors.ControlText;
+            txtPort.ForeColor = (mape != null && !mape.Contains(settings.RtspPort)) ? Bad : Th.Fore;
 
             var warns = new List<string>();
             if (net?.Fallback == true)
@@ -597,22 +640,22 @@ namespace VrcStreamServer
             if (lblReach == null || settings == null) return;
             int port = settings.RtspPort; string lan = net?.LanIp;
             if (reachAt != null) { lblReach.Text = L.F("届いている（{0:HH:mm:ss} に {1} から接続あり）", reachAt, reachFrom); lblReach.ForeColor = Ok; }
-            else if (server == null) { lblReach.Text = L.T("サーバー起動中に外から接続があると、ここに表示します"); lblReach.ForeColor = SystemColors.ControlText; }
-            else { lblReach.Text = L.T("まだ確認できていない（外から接続があると表示します。ポートチェックのサイトでも確認できます）"); lblReach.ForeColor = SystemColors.ControlText; }
+            else if (server == null) { lblReach.Text = L.T("サーバー起動中に外から接続があると、ここに表示します"); lblReach.ForeColor = Th.Fore; }
+            else { lblReach.Text = L.T("まだ確認できていない（外から接続があると表示します。ポートチェックのサイトでも確認できます）"); lblReach.ForeColor = Th.Fore; }
 
             switch (upnpMode)
             {
                 case UpnpMode.NotYet:
-                    lblUpnp.Text = L.T("サーバー起動時に設定"); lblUpnp.ForeColor = SystemColors.ControlText; break;
+                    lblUpnp.Text = L.T("サーバー起動時に設定"); lblUpnp.ForeColor = Th.Fore; break;
                 case UpnpMode.Mapped:
                     lblUpnp.Text = L.T("成功（") + upnpDetail + L.T("）"); lblUpnp.ForeColor = Ok; break;
                 case UpnpMode.Manual:
                     if (reachAt != null) { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターでの開放は済んでいます", net?.AdapterName); lblUpnp.ForeColor = Ok; }
-                    else { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターで TCP {1} → {2}:{3} を開放しておいてください（済んでいればそのままで大丈夫）", net?.AdapterName, port, lan, port); lblUpnp.ForeColor = SystemColors.ControlText; }
+                    else { lblUpnp.Text = L.F("使わない（{0} は既定の経路ではないため）。ルーターで TCP {1} → {2}:{3} を開放しておいてください（済んでいればそのままで大丈夫）", net?.AdapterName, port, lan, port); lblUpnp.ForeColor = Th.Fore; }
                     break;
                 case UpnpMode.Failed:
                     if (reachAt != null) { lblUpnp.Text = L.F("失敗（{0}）。ただし外から届いているので問題ありません", upnpDetail); lblUpnp.ForeColor = Ok; }
-                    else { lblUpnp.Text = L.F("自動ではできませんでした（{0}）。ルーターで TCP {1} → {2}:{3} を手動で開放しておいてください（済んでいればそのままで大丈夫）", upnpDetail, port, lan, port); lblUpnp.ForeColor = SystemColors.ControlText; }
+                    else { lblUpnp.Text = L.F("自動ではできませんでした（{0}）。ルーターで TCP {1} → {2}:{3} を手動で開放しておいてください（済んでいればそのままで大丈夫）", upnpDetail, port, lan, port); lblUpnp.ForeColor = Th.Fore; }
                     break;
             }
         }
@@ -773,7 +816,7 @@ namespace VrcStreamServer
             selfBusy = true; btnAddLoopback.Enabled = false;
             try
             {
-                lblSelf.Text = L.T("仮想アダプターを追加しています（UAC が出たら「はい」）..."); lblSelf.ForeColor = SystemColors.ControlText;
+                lblSelf.Text = L.T("仮想アダプターを追加しています（UAC が出たら「はい」）..."); lblSelf.ForeColor = Th.Fore;
                 string err = null, g = net?.GlobalIp;
                 bool ok = await Task.Run(() => SelfAccess.AddAdapterElevated(g, out err));
                 Log(ok ? L.T("仮想アダプターを追加しました") : L.T("仮想アダプターを追加できませんでした：") + err);
@@ -796,7 +839,7 @@ namespace VrcStreamServer
                 if (!settings.SelfGlobal)
                 {
                     lblSelf.Text = L.T("オフ：この PC では「同じ LAN 内」の URL を使ってください");
-                    lblSelf.ForeColor = SystemColors.ControlText; return;
+                    lblSelf.ForeColor = Th.Fore; return;
                 }
                 if (lb == null)
                 {
@@ -808,13 +851,13 @@ namespace VrcStreamServer
                 if (!set && allowUac)
                 {
                     lblSelf.Text = L.F("仮想アダプター（{0}）に {1} を設定しています（UAC が出たら「はい」）...", lb.Name, g);
-                    lblSelf.ForeColor = SystemColors.ControlText;
+                    lblSelf.ForeColor = Th.Fore;
                     string err = null;
                     set = await Task.Run(() => SelfAccess.ApplyElevated(g, out err));
                     Log(set ? L.F("この PC 用の住所：{0} に {1} を設定しました", lb.Name, g) : L.T("この PC 用の住所を設定できませんでした：") + err);
                     if (!set) { lblSelf.Text = L.T("設定できませんでした（") + err + L.T("）"); lblSelf.ForeColor = Bad; return; }
                 }
-                if (!set) { lblSelf.Text = L.F("未設定：サーバー起動時に、仮想アダプター（{0}）に {1} を設定します（UAC が出ます）", lb.Name, g); lblSelf.ForeColor = SystemColors.ControlText; return; }
+                if (!set) { lblSelf.Text = L.F("未設定：サーバー起動時に、仮想アダプター（{0}）に {1} を設定します（UAC が出ます）", lb.Name, g); lblSelf.ForeColor = Th.Fore; return; }
                 if (server != null)
                 {
                     int port = settings.RtspPort;
@@ -926,7 +969,7 @@ namespace VrcStreamServer
         {
             if (!ready) return;
             btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = false;
-            SetState(L.T("起動中"), Color.DimGray);
+            SetState(L.T("起動中"), Th.Dim);
             int port = settings.RtspPort;
             string lan = net?.LanIp;
             // ファイアウォール
@@ -1019,7 +1062,7 @@ namespace VrcStreamServer
             lvViewers.Items.Clear();
             lblInput.Text = lblTotal.Text = "---";
             UpdateReachLabels();
-            if (stopping) { SetState(L.T("停止中"), Color.DimGray); Progress(""); }
+            if (stopping) { SetState(L.T("停止中"), Th.Dim); Progress(""); }
             else
             {
                 SetState(L.T("停止（異常終了）"), Bad);
@@ -1059,7 +1102,7 @@ namespace VrcStreamServer
 
             double? inMbps = Mbps(s.InboundBytes, prevSnap?.InboundBytes);
             lblInput.Text = s.Online ? L.F("配信中　{0} Mbps　[{1}]", Fmt(inMbps), s.Codecs) : L.T("OBS からの配信なし");
-            lblInput.ForeColor = s.Online ? Ok : SystemColors.ControlText;
+            lblInput.ForeColor = s.Online ? Ok : Th.Fore;
             videoCodec = s.Online ? s.Codecs.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(c => c == "H264" || c == "H265" || c == "AV1" || c == "VP9" || c == "VP8" || c == "MPEG-4 Video" || c == "M-JPEG") : null;
             if (server != null)
             {
@@ -1126,7 +1169,7 @@ namespace VrcStreamServer
                 lblAdvice.ForeColor = Bad;
             }
             else if (s.Viewers.Count > 0) { lblAdvice.Text = L.T("パケットロスなし（今のビットレートで全員に届いています）"); lblAdvice.ForeColor = Ok; }
-            else { lblAdvice.Text = L.T("視聴者が来ると表示します"); lblAdvice.ForeColor = SystemColors.ControlText; }
+            else { lblAdvice.Text = L.T("視聴者が来ると表示します"); lblAdvice.ForeColor = Th.Fore; }
 
             prevSnap = s; prevTime = now;
         }
@@ -1139,10 +1182,11 @@ namespace VrcStreamServer
             {
                 var tb = new TextBox
                 {
-                    Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 10f), BackColor = Color.White,
+                    Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 10f), BackColor = Th.Box,
                     Text = L.F("全 {0} 区間、各 {1} ポート{2}{3}{4}", mape.Ranges.Count, mape.Ranges[0][1] - mape.Ranges[0][0] + 1, Environment.NewLine, Environment.NewLine, mape.RangesText()),
                 };
                 f.Controls.Add(tb);
+                Th.Apply(f);
                 f.ShowDialog(this);
             }
         }
@@ -1157,6 +1201,7 @@ namespace VrcStreamServer
                 var cancel = new Button { Text = L.T("キャンセル"), DialogResult = DialogResult.Cancel, Location = new Point(275, 100), AutoSize = true };
                 f.Controls.AddRange(new Control[] { note, num, ok, cancel });
                 f.AcceptButton = ok; f.CancelButton = cancel;
+                Th.Apply(f);
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 int port = (int)num.Value;
                 if (port == settings.RtspPort) return;
@@ -1168,7 +1213,7 @@ namespace VrcStreamServer
                 settings.Save(SettingsPath);
                 MediaMtx.WriteConfig(ConfigPath, settings);
                 lblFirewall.Text = L.T("サーバー起動時に設定");
-                lblFirewall.ForeColor = SystemColors.ControlText;
+                lblFirewall.ForeColor = Th.Fore;
                 upnpMode = UpnpMode.NotYet; ResetReach(); UpdateReachLabels();
                 RefreshInfo();
                 await AskRemoveOldRulesAsync(oldPort, port);
@@ -1238,7 +1283,7 @@ namespace VrcStreamServer
                 var btnDelete = new Button { Text = L.T("チェックしたものを削除"), AutoSize = true };
                 var btnUnused = new Button { Text = L.T("未使用をすべてチェック"), AutoSize = true };
                 var btnReload = new Button { Text = L.T("再読み込み"), AutoSize = true };
-                var status = new Label { AutoSize = true, Margin = new Padding(3, 8, 12, 3), ForeColor = Color.DimGray };
+                var status = new Label { AutoSize = true, Margin = new Padding(3, 8, 12, 3), ForeColor = Th.Dim };
                 bar.Controls.AddRange(new Control[] { btnClose, btnDelete, btnUnused, btnReload, status });
                 f.Controls.Add(lv); f.Controls.Add(note); f.Controls.Add(bar);
                 f.CancelButton = btnClose;
@@ -1323,7 +1368,7 @@ namespace VrcStreamServer
                     if (inUse)
                     {
                         lblFirewall.Text = L.T("削除済み（サーバー起動時に設定）");
-                        lblFirewall.ForeColor = SystemColors.ControlText;
+                        lblFirewall.ForeColor = Th.Fore;
                         upnpMode = UpnpMode.NotYet; UpdateReachLabels();
                     }
                     Log(L.F("規則の管理：{0} 件を削除", items.Count) + (errors.Count > 0 ? L.T("（一部失敗）") : ""));
@@ -1331,6 +1376,7 @@ namespace VrcStreamServer
                     await Reload();
                 };
                 f.Shown += async (s, e) => await Reload();
+                Th.Apply(f);
                 f.ShowDialog(this);
             }
             _ = RefreshRuleCountAsync();

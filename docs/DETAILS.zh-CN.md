@@ -13,7 +13,7 @@ OBS →(RTMP, 127.0.0.1)→ MediaMTX →(RTSP over TCP)→ 朋友的 VRChat 视�
 ## 快速上手
 
 1. 把 `VrcStreamServer.exe` 放在任意位置并运行（无需安装；MediaMTX 已内置；Windows 10/11 自带 .NET Framework 4.8）。可从 [Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases) 下载
-2. 在右上角选择语言（日本語 / 中文 / English / 한국어；默认使用 Windows 的语言）
+2. 在右上角选择语言（日本語 / 中文 / English / 한국어；默认使用 Windows 的语言）。左边的选项可以选择外观（跟随 Windows / 浅色 / 深色）
 3. 按照「主页」标签页上的 3 个步骤操作
    1. **① 粘贴到 OBS**：「复制」服务器和串流密钥，粘贴到 OBS → 设置 → 直播 → 服务「自定义」
    2. **② 点击「启动服务器」，然后在 OBS 中开始直播**（第一次会因为防火墙设置弹出 UAC，选择「是」）
