@@ -45,9 +45,9 @@
 
 [详细说明](docs/DETAILS.zh-CN.md)：界面各项目、OBS 设置、自己也用同一 URL 观看的方法、中国的观看者、故障排除、构建方法
 
-## 支持
+## 支持开发者
 
-如果这个应用对你有帮助，欢迎在 [爱发电](https://afdian.com/a/SoL5noAH)（支付宝・微信支付）或 [Ko-fi](https://ko-fi.com/SoL5noAH)（信用卡・PayPal）支持我（也可以通过应用里的「♥ 支持作者」按钮打开）。
+如果这个应用对你有帮助，欢迎在 [爱发电](https://afdian.com/a/SoL5noAH)（支付宝・微信支付）或 [Ko-fi](https://ko-fi.com/SoL5noAH)（信用卡・PayPal）支持我（也可以通过应用里的「♥ 支持开发者」按钮打开）。
 
 ## 许可证
 

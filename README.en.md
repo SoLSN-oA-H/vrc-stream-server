@@ -45,9 +45,9 @@ You're done when the top line shows **"✔ Ready"**. If **"⚠"** appears, follo
 
 [Details](docs/DETAILS.en.md): every screen item, OBS settings, watching with the same URL yourself, viewers in China, troubleshooting, building
 
-## Support
+## Support the developer
 
-If this app helps you, you can support me on [Ko-fi](https://ko-fi.com/SoL5noAH) (card / PayPal) or [Afdian](https://afdian.com/a/SoL5noAH) (Alipay / WeChat Pay) (also from the "♥ Support" button in the app).
+If this app helps you, you can support the developer on [Ko-fi](https://ko-fi.com/SoL5noAH) (card / PayPal) or [Afdian](https://afdian.com/a/SoL5noAH) (Alipay / WeChat Pay) (also from the "♥ Support the developer" button in the app).
 
 ## License
 

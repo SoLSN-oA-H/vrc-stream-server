@@ -278,7 +278,7 @@ namespace VrcStreamServer
             ["（終了コード {0}）"] = new[] { "（退出代码 {0}）", " (exit code {0})", " (종료 코드 {0})" },
             ["MediaMTX が壊れています。アプリを起動し直してください"] = new[] { "MediaMTX 已损坏。请重新启动应用", "MediaMTX is damaged. Please restart the app", "MediaMTX가 손상되었습니다. 앱을 다시 시작하세요" },
             ["ルーター（UPnP）：TCP {0} → {1} の登録を消しました"] = new[] { "路由器（UPnP）：已删除 TCP {0} → {1} 的登记", "Router (UPnP): removed TCP {0} → {1}", "공유기 (UPnP): TCP {0} → {1} 등록을 삭제했습니다" },
-            ["♥ 支援する"] = new[] { "♥ 支持作者", "♥ Support", "♥ 후원하기" },
+            ["♥ 開発者を支援"] = new[] { "♥ 支持开发者", "♥ Support the developer", "♥ 개발자 후원" },
             ["GitHub Sponsors（クレジットカードなど）"] = new[] { "GitHub Sponsors（信用卡等）", "GitHub Sponsors (card, etc.)", "GitHub Sponsors (카드 등)" },
             ["Ko-fi（クレジットカード・PayPal）"] = new[] { "Ko-fi（信用卡・PayPal）", "Ko-fi (card / PayPal)", "Ko-fi (카드・PayPal)" },
             ["爱发电（支付宝・微信支付）"] = new[] { "爱发电（支付宝・微信支付）", "Afdian (Alipay / WeChat Pay)", "爱发电 (Alipay・WeChat Pay)" },

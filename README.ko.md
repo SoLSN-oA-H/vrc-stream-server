@@ -45,9 +45,9 @@
 
 [자세한 설명](docs/DETAILS.ko.md): 화면 항목, OBS 설정, 나도 같은 URL로 보는 방법, 중국 시청자, 문제 해결, 빌드 방법
 
-## 후원
+## 개발자 후원
 
-이 앱이 도움이 되었다면 [Ko-fi](https://ko-fi.com/SoL5noAH) (카드・PayPal) 또는 [爱发电](https://afdian.com/a/SoL5noAH) (Alipay・WeChat Pay)에서 후원해 주시면 기쁘겠습니다 (앱의 「♥ 후원하기」 버튼으로도 열 수 있습니다).
+이 앱이 도움이 되었다면 [Ko-fi](https://ko-fi.com/SoL5noAH) (카드・PayPal) 또는 [爱发电](https://afdian.com/a/SoL5noAH) (Alipay・WeChat Pay)에서 후원해 주시면 기쁘겠습니다 (앱의 「♥ 개발자 후원」 버튼으로도 열 수 있습니다).
 
 ## 라이선스
 
