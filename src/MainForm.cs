@@ -92,15 +92,12 @@ namespace VrcStreamServer
         void BuildUi()
         {
             // ---- 見出し
-            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 6, Padding = new Padding(10, 8, 10, 0) };
+            var head = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(10, 8, 10, 0) };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             lblState = new Label { Text = L.T("準備中"), AutoSize = true, Font = new Font(Font.FontFamily, 16f, FontStyle.Bold), Margin = new Padding(3, 6, 12, 3) };
-            lblProgress = new Label { Text = "", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Th.Dim };
+            lblProgress = new Label { Text = "", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Th.Dim, Margin = new Padding(6, 0, 3, 0), Visible = false };
             cboLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120, Anchor = AnchorStyles.Right, Margin = new Padding(3, 10, 10, 3) };
             cboLang.Items.AddRange(L.Names);
             cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Codes, L.Lang));
@@ -124,7 +121,12 @@ namespace VrcStreamServer
             if (L.Lang == "zh") menu.Items.AddRange(new ToolStripItem[] { afd, kofi }); else menu.Items.AddRange(new ToolStripItem[] { kofi, afd });
             // 支援先が 1 つだけなら、メニューを出さずにそのまま開く
             btnDonate.Click += (s, e) => { if (Donate.All.Length == 1) Donate.Open(Donate.All[0]); else menu.Show(btnDonate, new Point(0, btnDonate.Height)); };
-            head.Controls.Add(lblState, 0, 0); head.Controls.Add(lblProgress, 1, 0); head.Controls.Add(btnDonate, 2, 0); head.Controls.Add(cboTheme, 3, 0); head.Controls.Add(cboLang, 4, 0); head.Controls.Add(btnStart, 5, 0);
+            // 支援・明るさ・言語は 1 つの入れ物に右から並べ、窓が狭いときは 2 段に折り返す（重ならないように）
+            var opts = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.RightToLeft, Margin = Padding.Empty };
+            opts.Controls.AddRange(new Control[] { cboLang, cboTheme, btnDonate });
+            head.Controls.Add(lblState, 0, 0); head.Controls.Add(opts, 1, 0); head.Controls.Add(btnStart, 2, 0);
+            // 進み具合の文は長くなるので、ボタンの並びに入れず下の行に横幅いっぱいで出す（狭いと 1 文字ずつ折り返されるため）
+            head.Controls.Add(lblProgress, 0, 1); head.SetColumnSpan(lblProgress, 3);
 
             lblHealth = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 34, Padding = new Padding(16, 8, 10, 0), Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), Text = "" };
             lblHealth.Resize += (s, e) => FitHealth();
@@ -203,7 +205,7 @@ namespace VrcStreamServer
             lblReach = AddValueRow(tNet, L.T("外からの接続"), L.T("サーバー起動中に外から接続があると、ここに表示します"));
             lblSpeed = AddValueRow(tNet, L.T("回線の速度"), "---");
             lblWarn = new Label { Text = "", AutoSize = true, ForeColor = Warn, MaximumSize = new Size(700, 0), Margin = new Padding(3, 6, 3, 3) };
-            tNet.Controls.Add(lblWarn, 0, tNet.RowCount); tNet.SetColumnSpan(lblWarn, 3); tNet.RowCount++;
+            WrapTo(lblWarn); tNet.Controls.Add(lblWarn, 0, tNet.RowCount); tNet.SetColumnSpan(lblWarn, 3); tNet.RowCount++;
             netCol.Controls.Add(gNet);
 
             var gSelf = Group(L.T("この PC から見る"), out var tSelf);
@@ -211,7 +213,7 @@ namespace VrcStreamServer
             chkSelf.CheckedChanged += async (s, e) => await OnSelfToggledAsync();
             tSelf.Controls.Add(chkSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(chkSelf, 3); tSelf.RowCount++;
             lblSelf = new Label { Text = "", AutoSize = true, MaximumSize = new Size(700, 0), Margin = new Padding(22, 2, 3, 6) };
-            tSelf.Controls.Add(lblSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(lblSelf, 3); tSelf.RowCount++;
+            WrapTo(lblSelf); tSelf.Controls.Add(lblSelf, 0, tSelf.RowCount); tSelf.SetColumnSpan(lblSelf, 3); tSelf.RowCount++;
             btnAddLoopback = new Button { Text = L.T("仮想アダプターを追加する"), AutoSize = true, Visible = false, Margin = new Padding(22, 0, 3, 6) };
             btnAddLoopback.Click += async (s, e) => await AddLoopbackAsync();
             tSelf.Controls.Add(btnAddLoopback, 0, tSelf.RowCount); tSelf.SetColumnSpan(btnAddLoopback, 3); tSelf.RowCount++;
@@ -237,6 +239,10 @@ namespace VrcStreamServer
             txtLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9f), BackColor = Th.Box };
             more.Controls.Add(txtLog, 0, 2);
 
+            wrapLabels.RemoveAll(l => l.IsDisposed);
+            tabs.SizeChanged += (s, e) => FitWraps();
+            tabs.SelectedIndexChanged += (s, e) => FitWraps();
+            if (IsHandleCreated) BeginInvoke((Action)FitWraps); else Shown += (s, e) => FitWraps();
             Th.Apply(this);
             Th.Apply(menu);
         }
@@ -313,7 +319,7 @@ namespace VrcStreamServer
             Th.TitleBar(this);
             Invalidate(true);
 
-            if (!ready) { SetState(L.T("準備中"), Th.Dim); lblProgress.Text = progress; UpdateHealth(); return; }
+            if (!ready) { SetState(L.T("準備中"), Th.Dim); Progress(progress); UpdateHealth(); return; }
             mape = MapE.Detect(net?.Ipv6);   // 回線名を新しい言語で作り直す
             GeoLookup.Clear();
             PopulateNetworks();
@@ -386,6 +392,7 @@ namespace VrcStreamServer
         Label AddValueRow(TableLayoutPanel t, string label, string value)
         {
             var v = new Label { Text = value, AutoSize = true, Margin = new Padding(3, 6, 3, 3), MaximumSize = new Size(560, 0) };
+            WrapTo(v);
             AddControlRow(t, label, v);
             return v;
         }
@@ -401,7 +408,26 @@ namespace VrcStreamServer
         void AddNote(TableLayoutPanel t, string text)
         {
             var l = new Label { Text = text, AutoSize = true, ForeColor = Th.Dim, MaximumSize = new Size(700, 0), Margin = new Padding(3, 4, 3, 2) };
+            WrapTo(l);
             t.Controls.Add(l, 0, t.RowCount); t.SetColumnSpan(l, 3); t.RowCount++;
+        }
+
+        // 文を入れ物の幅で折り返す（窓を狭くしても右が切れないように）
+        readonly List<Label> wrapLabels = new List<Label>();
+        void WrapTo(Label l) => wrapLabels.Add(l);
+
+        void FitWraps()
+        {
+            foreach (var l in wrapLabels)
+            {
+                if (l.IsDisposed || l.Parent == null) continue;
+                Control page = l.Parent;
+                while (page != null && !(page is TabPage)) page = page.Parent;
+                if (page == null || page.ClientSize.Width <= 0) continue;
+                int x = page.PointToClient(l.Parent.PointToScreen(l.Location)).X;
+                int w = Math.Max(120, page.ClientSize.Width - x - 30);
+                if (l.MaximumSize.Width != w) l.MaximumSize = new Size(w, 0);
+            }
         }
 
         async void Flash(Button b)
@@ -412,7 +438,7 @@ namespace VrcStreamServer
         }
 
         void UI(Action a) { if (IsDisposed) return; if (InvokeRequired) BeginInvoke(a); else a(); }
-        void Progress(string s) => UI(() => lblProgress.Text = s);
+        void Progress(string s) => UI(() => { lblProgress.Text = s; lblProgress.Visible = s.Length > 0; });   // 空のときは行ごと詰める
 
         void Log(string line)
         {
@@ -1109,7 +1135,7 @@ namespace VrcStreamServer
             if (server != null)
             {
                 SetState(s.Online ? (s.Viewers.Count > 0 ? L.F("配信中（{0} 人）", s.Viewers.Count) : L.T("配信中")) : L.T("配信待ち"), s.Online ? Ok : Warn);
-                lblProgress.Text = s.Online ? "" : L.T("OBS で配信を開始してください");
+                Progress(s.Online ? "" : L.T("OBS で配信を開始してください"));
             }
 
             var prevOut = prevSnap?.Viewers.ToDictionary(v => v.Id, v => v.OutBytes) ?? new Dictionary<string, double>();
