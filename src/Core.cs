@@ -831,6 +831,9 @@ namespace VrcStreamServer
             }
         }
 
+        // MediaMTX が内部で使うポート（RTMP 127.0.0.1:1935、API 127.0.0.1:9997）。RTSP のポートにすると起動できない
+        public static bool IsReservedPort(int port) => port == 1935 || port == 9997;
+
         public static bool PortInUse(int port)
         {
             return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port);
