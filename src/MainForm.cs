@@ -884,8 +884,10 @@ namespace VrcStreamServer
             if (selfBusy)
             {
                 // 裏の確認の最中でも、UAC を出して設定する呼び出し（サーバー起動時など）は飛ばさない
+                // 待つのは 30 秒まで（前の UAC の画面が開いたままのときなど）。過ぎたら従来どおり飛ばす
                 if (!allowUac) return;
-                while (selfBusy) await Task.Delay(200);
+                for (int i = 0; selfBusy && i < 150; i++) await Task.Delay(200);
+                if (selfBusy) return;
             }
             selfBusy = true;
             try
@@ -967,8 +969,10 @@ namespace VrcStreamServer
             if (fwChecking)
             {
                 // 裏の確認（15 秒ごと・起動直後）の最中でも、サーバー起動時の追加は飛ばさない。終わるのを待ってからやり直す
+                // ただし PowerShell が固まったときに起動ごと止まらないよう、待つのは 30 秒まで（過ぎたら従来どおり飛ばす）
                 if (!fix) return;
-                while (fwChecking) await Task.Delay(200);
+                for (int i = 0; fwChecking && i < 150; i++) await Task.Delay(200);
+                if (fwChecking) return;
             }
             fwChecking = true;
             int port = settings.RtspPort;
