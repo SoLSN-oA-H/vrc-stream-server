@@ -180,6 +180,8 @@ namespace VrcStreamServer
             ["ポートの変更"] = new[] { "更改端口", "Change port", "포트 변경" },
             ["「使えるポート一覧」の範囲から選んでください"] = new[] { "请从「可用端口列表」的范围中选择", "Choose from the ranges in \"Usable ports\"", "'사용 가능한 포트 목록'의 범위에서 고르세요" },
             ["1024〜65535 の空いているポート"] = new[] { "1024～65535 中空闲的端口", "A free port from 1024 to 65535", "1024~65535 중 비어 있는 포트" },
+            ["ポート {0} はこのアプリが内部で使うため使えません。別のポートにしてください"] = new[] { "端口 {0} 由本应用内部使用，无法使用。请换一个端口", "Port {0} is used internally by this app and can't be used. Choose another port", "포트 {0}은(는) 이 앱이 내부에서 사용하므로 쓸 수 없습니다. 다른 포트를 고르세요" },
+            ["設定を保存できませんでした："] = new[] { "无法保存设置：", "Could not save settings: ", "설정을 저장하지 못했습니다: " },
             ["キャンセル"] = new[] { "取消", "Cancel", "취소" },
             ["ポート {0} は {1} で使えない範囲です。外からつながりません。\nこのまま変更しますか？"] = new[] { "端口 {0} 不在 {1} 的可用范围内，外部无法连接。\n仍要更改吗？", "Port {0} is outside the usable range for {1}. It cannot be reached from outside.\nChange it anyway?", "포트 {0}은(는) {1}에서 쓸 수 없는 범위입니다. 외부에서 접속할 수 없습니다.\n그래도 변경하시겠습니까?" },
             ["・ファイアウォール：受信 TCP {0}（{1} 件）"] = new[] { "・防火墙：入站 TCP {0}（{1} 条）", "- Firewall: inbound TCP {0} ({1})", "・방화벽: 수신 TCP {0}({1}개)" },

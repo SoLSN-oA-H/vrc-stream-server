@@ -81,7 +81,8 @@ namespace VrcStreamServer
             timer = new System.Windows.Forms.Timer { Interval = 2000 };
             timer.Tick += (s, e) => PollStatus();
             Shown += async (s, e) => await PrepareAsync();
-            FormClosing += (s, e) => StopServer();
+            // サーバーが動いていないときも、残っている UPnP の登録は消してから閉じる
+            FormClosing += (s, e) => { bool running = server != null; StopServer(); if (!running) RemoveUpnpMapping(); };
             // 「Windows に合わせる」のときは、Windows 側でライト／ダークを切り替えたら追いかける
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsThemeChanged;
             FormClosed += (s, e) => Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsThemeChanged;
@@ -263,12 +264,7 @@ namespace VrcStreamServer
             string code = L.Codes[Math.Max(0, cboLang.SelectedIndex)];
             if (code == L.Lang) return;
             L.Set(code);
-            if (settings != null) { settings.Lang = code; settings.Save(SettingsPath); }
-            else try
-            {
-                var st = Settings.LoadOrCreate(SettingsPath, out _); st.Lang = code; st.Save(SettingsPath);
-            }
-            catch { }
+            SaveUiChoice(st => st.Lang = code);
             BeginInvoke((Action)RebuildUi);   // 選択中のコンボボックス自身を作り直すので、イベントが終わってから
         }
 
@@ -277,13 +273,22 @@ namespace VrcStreamServer
             string mode = Th.Modes[Math.Max(0, cboTheme.SelectedIndex)];
             if (mode == Th.Mode) return;
             Th.Set(mode);
-            if (settings != null) { settings.Theme = mode; settings.Save(SettingsPath); }
-            else try
-            {
-                var st = Settings.LoadOrCreate(SettingsPath, out _); st.Theme = mode; st.Save(SettingsPath);
-            }
-            catch { }
+            SaveUiChoice(st => st.Theme = mode);
             BeginInvoke((Action)RebuildUi);
+        }
+
+        // 言語・明るさの選択を保存する。設定の読み込み中（起動直後）なら、ここでは読み書きせず、読み込みが終わったときに反映する。
+        // 読み込み中に別の場所で設定ファイルを作ると、キーが 2 組でき、画面の URL と保存された URL が食い違うことがあるため
+        readonly object settingsGate = new object();
+        readonly List<Action<Settings>> pendingUiChoices = new List<Action<Settings>>();
+        void SaveUiChoice(Action<Settings> apply)
+        {
+            lock (settingsGate)
+            {
+                if (settings == null) { pendingUiChoices.Add(apply); return; }
+                apply(settings);
+                try { settings.Save(SettingsPath); } catch (Exception ex) { Log(L.T("設定を保存できませんでした：") + ex.Message); }
+            }
         }
 
         void OnWindowsThemeChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
@@ -469,7 +474,14 @@ namespace VrcStreamServer
                 await Task.Run(() =>
                 {
                     Progress(L.T("設定を読み込み中..."));
-                    settings = Settings.LoadOrCreate(SettingsPath, out bool created);
+                    bool created;
+                    lock (settingsGate)
+                    {
+                        var loaded = Settings.LoadOrCreate(SettingsPath, out created);
+                        foreach (var apply in pendingUiChoices) apply(loaded);   // 読み込み中に選ばれた言語・明るさ
+                        pendingUiChoices.Clear();
+                        settings = loaded;
+                    }
                     Api.Password = settings.ApiPass;
                     if (created) Log(L.T("新しいキーとパスワードを生成しました"));
 
@@ -482,9 +494,14 @@ namespace VrcStreamServer
                         settings.RtspPort = mape.PickPort();
                         Log(L.F("ポート {0} は {1} で使えない範囲のため {2} に変更しました", old, mape.Name, settings.RtspPort));
                     }
-                    settings.Save(SettingsPath);
+                    lock (settingsGate) settings.Save(SettingsPath);
 
-                    if (!MediaMtx.IsIntact(MtxDir) && !MediaMtx.ExtractBundled(MtxDir, Progress)) MediaMtx.Download(MtxDir, Progress);
+                    if (!MediaMtx.IsIntact(MtxDir))
+                    {
+                        // 前回の異常終了で古い mediamtx.exe が動いたままだと、上書きできずに準備が失敗するので先に止める
+                        MediaMtx.KillOrphans(MtxExe);
+                        if (!MediaMtx.ExtractBundled(MtxDir, Progress)) MediaMtx.Download(MtxDir, Progress);
+                    }
                     MediaMtx.WriteConfig(ConfigPath, settings);
 
                     Progress(L.T("グローバル IP を確認中..."));
@@ -800,17 +817,23 @@ namespace VrcStreamServer
         }
 
         // 接続元がこの PC 自身か（グローバル IP の住所経由、LAN の IP、ループバック）
-        bool IsSelfAddr(string addr)
+        bool IsSelfAddr(string addr, HashSet<string> localAddrs)
         {
             int c = addr.LastIndexOf(':');
             string ip = (c > 0 ? addr.Substring(0, c) : addr).Trim('[', ']');
             if (ip == "127.0.0.1" || ip == "::1" || ip == net?.GlobalIp || ip == net?.LanIp) return true;
+            return localAddrs.Contains(ip);
+        }
+
+        // この PC のすべての住所（状態の更新 1 回につき 1 回だけ調べる。視聴者ごとに調べると、人数が多いとき画面が重くなる）
+        static HashSet<string> LocalAddrs()
+        {
             try
             {
-                return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
-                    .SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(u => u.Address.ToString() == ip);
+                return new HashSet<string>(System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => u.Address.ToString()));
             }
-            catch { return false; }
+            catch { return new HashSet<string>(); }
         }
 
         // ================================================================ この PC からもグローバル IP の URL で見る
@@ -857,7 +880,13 @@ namespace VrcStreamServer
         // 仮想アダプターに今のグローバル IP が付いているかを確かめ、allowUac なら足りない分を設定する
         async Task EnsureSelfAccessAsync(bool allowUac)
         {
-            if (selfBusy || settings == null) return;
+            if (settings == null) return;
+            if (selfBusy)
+            {
+                // 裏の確認の最中でも、UAC を出して設定する呼び出し（サーバー起動時など）は飛ばさない
+                if (!allowUac) return;
+                while (selfBusy) await Task.Delay(200);
+            }
             selfBusy = true;
             try
             {
@@ -934,7 +963,13 @@ namespace VrcStreamServer
         // fix = true なら、足りないときに UAC で規則を追加する（サーバー起動時）
         async Task CheckFirewallAsync(bool fix)
         {
-            if (fwChecking || settings == null) return;
+            if (settings == null) return;
+            if (fwChecking)
+            {
+                // 裏の確認（15 秒ごと・起動直後）の最中でも、サーバー起動時の追加は飛ばさない。終わるのを待ってからやり直す
+                if (!fix) return;
+                while (fwChecking) await Task.Delay(200);
+            }
             fwChecking = true;
             int port = settings.RtspPort;
             string adapter = net?.AdapterName;
@@ -1013,6 +1048,7 @@ namespace VrcStreamServer
             {
                 await Task.Run(() =>
                 {
+                    if (MediaMtx.IsReservedPort(port)) throw new Exception(L.F("ポート {0} はこのアプリが内部で使うため使えません。別のポートにしてください", port));
                     MediaMtx.KillOrphans(MtxExe);
                     // 起動する直前にも、mediamtx.exe が差し替えられていないか確かめる
                     if (!MediaMtx.IsIntact(MtxDir) && !MediaMtx.ExtractBundled(MtxDir, null)) throw new Exception(L.T("MediaMTX が壊れています。アプリを起動し直してください"));
@@ -1050,6 +1086,9 @@ namespace VrcStreamServer
                 SetState(L.T("停止中"), Bad);
                 Progress(L.T("起動に失敗: ") + ex.Message);
                 Log(L.T("起動に失敗: ") + ex.Message);
+                // 起動できなかったのに、ルーターのポート開放（UPnP）だけ残さない
+                await Task.Run(() => RemoveUpnpMapping());
+                upnpMode = UpnpMode.NotYet; UpdateReachLabels();
                 btnPort.Enabled = btnNewKey.Enabled = true;
             }
             btnStart.Enabled = true;
@@ -1105,6 +1144,8 @@ namespace VrcStreamServer
             var p = server;
             StopServer();
             await Task.Run(() => { try { p.WaitForExit(5000); } catch { } });
+            // 終了の後始末をここで済ませる。後から届く終了の知らせが、起動中の新しいサーバーのボタンや状態を書き換えないように
+            if (server == p) OnServerExited(p);
             await StartServerAsync();
         }
 
@@ -1147,6 +1188,7 @@ namespace VrcStreamServer
             double? limitMbps = null; string limitWho = null;
             var ips = new List<string>();
             int top = lvViewers.Items.Count > 0 ? lvViewers.TopItem?.Index ?? 0 : 0;
+            var localAddrs = s.Viewers.Count > 0 ? LocalAddrs() : null;
             lvViewers.BeginUpdate();
             lvViewers.Items.Clear();
             foreach (var v in s.Viewers)
@@ -1163,7 +1205,7 @@ namespace VrcStreamServer
                 // 配信の速さに追いついていない状態が 2 回続いたら、MediaMTX が捨て始める前でも知らせる
                 bool behind = !warming && inAvg > 0.3 && rateAvg.TryGetValue(v.Id, out var av) && av < inAvg * 0.85;
                 behindCount[v.Id] = behind ? (behindCount.TryGetValue(v.Id, out var bc) ? bc + 1 : 1) : 0;
-                bool self = IsSelfAddr(v.Addr);
+                bool self = IsSelfAddr(v.Addr, localAddrs);
                 // 前回から増えた「捨てたパケット数」（1 秒あたり）
                 double disc = s.Discarded.TryGetValue(v.Id, out var dcur) ? dcur : 0;
                 double fps = (sec > 0 && prevSnap != null && prevSnap.Discarded.TryGetValue(v.Id, out var dprev) && disc > dprev) ? (disc - dprev) / sec : 0;
@@ -1233,6 +1275,11 @@ namespace VrcStreamServer
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 int port = (int)num.Value;
                 if (port == settings.RtspPort) return;
+                if (MediaMtx.IsReservedPort(port))
+                {
+                    MessageBox.Show(this, L.F("ポート {0} はこのアプリが内部で使うため使えません。別のポートにしてください", port), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 if (mape != null && !mape.Contains(port) &&
                     MessageBox.Show(this, L.F("ポート {0} は {1} で使えない範囲です。外からつながりません。\nこのまま変更しますか？", port, mape.Name), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                     return;
