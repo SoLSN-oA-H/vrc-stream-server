@@ -369,7 +369,7 @@ namespace VrcStreamServer
 
         GroupBox Group(string title, out TableLayoutPanel t)
         {
-            var g = new GroupBox { Text = title, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 8), Margin = new Padding(3, 6, 3, 3) };
+            var g = new ThemedGroup { Text = title, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 8), Margin = new Padding(3, 6, 3, 3) };
             t = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3 };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -1131,7 +1131,8 @@ namespace VrcStreamServer
             btnStart.Text = L.T("サーバー起動");
             btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = true;
             lvViewers.Items.Clear();
-            lblInput.Text = lblTotal.Text = "---";
+            lblInput.Text = lblTotal.Text = lblAdvice.Text = "---";
+            lblInput.ForeColor = lblAdvice.ForeColor = Th.Fore;   // 配信中の緑・赤を残さない
             UpdateReachLabels();
             if (stopping) { SetState(L.T("停止中"), Th.Dim); Progress(""); }
             else
