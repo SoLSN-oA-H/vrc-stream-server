@@ -119,17 +119,14 @@ namespace VrcStreamServer
                     if (c is TabPage tp) { tp.UseVisualStyleBackColor = false; tp.BackColor = Back; }
                     if (c.ForeColor == SystemColors.ControlText) c.ForeColor = Fore;
                     if (c is ScrollableControl sc && sc.AutoScroll) Native(c);
-                    if (c is GroupBox gb && Dark) gb.Paint += PaintGroup;
                     break;
             }
             foreach (Control k in c.Controls) One(k);
         }
 
         // 枠の見出しは Windows が文字色を無視して暗い色で描くので、ダークのときは上から描き直す
-        static void PaintGroup(object sender, PaintEventArgs e)
+        public static void PaintGroup(GroupBox gb, Graphics g)
         {
-            var gb = (GroupBox)sender;
-            var g = e.Graphics;
             g.Clear(gb.BackColor);
             var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
             var ts = TextRenderer.MeasureText(g, gb.Text, gb.Font, Size.Empty, flags);
@@ -182,6 +179,21 @@ namespace VrcStreamServer
             public override Color MenuItemSelected => Color.FromArgb(70, 70, 70);
             public override Color MenuItemSelectedGradientBegin => Color.FromArgb(70, 70, 70);
             public override Color MenuItemSelectedGradientEnd => Color.FromArgb(70, 70, 70);
+        }
+    }
+
+    // 枠。ダークのときは Windows の描画を使わず、枠と見出しを全部自分で描く
+    // （Windows の描画が後から暗い見出しを描き直し、見出しが消えて見えることがあったため）
+    public class ThemedGroup : GroupBox
+    {
+        public ThemedGroup()
+        {
+            if (Th.Dark) SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Th.Dark) Th.PaintGroup(this, e.Graphics); else base.OnPaint(e);
         }
     }
 
