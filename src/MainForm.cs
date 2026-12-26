@@ -14,7 +14,6 @@ namespace VrcStreamServer
     public class MainForm : Form
     {
         // パス（設定とデータは %LOCALAPPDATA%\VrcStreamServer に置く。exe はどこに置いてもよい）
-        readonly string exeDir = AppDomain.CurrentDomain.BaseDirectory;
         static readonly string root = Environment.GetEnvironmentVariable("VRCSS_DATA_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VrcStreamServer");
         string MtxDir => Path.Combine(root, "mediamtx");
         string MtxExe => Path.Combine(MtxDir, "mediamtx.exe");
@@ -228,7 +227,7 @@ namespace VrcStreamServer
             more.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             tabMore.Controls.Add(more);
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
-            btnRules = new Button { Text = L.T("規則の管理"), AutoSize = true };
+            btnRules = new Button { Text = L.T("規則の管理"), AutoSize = true, Enabled = false };   // 設定を読み終わるまで押せない
             btnNewKey = new Button { Text = L.T("キーを作り直す（URL が変わる）"), AutoSize = true, Enabled = false };
             btnFolder = new Button { Text = L.T("フォルダを開く"), AutoSize = true };
             btnRules.Click += (s, e) => ManageRules();
@@ -242,7 +241,7 @@ namespace VrcStreamServer
 
             wrapLabels.RemoveAll(l => l.IsDisposed);
             tabs.SizeChanged += (s, e) => FitWraps();
-            tabs.SelectedIndexChanged += (s, e) => FitWraps();
+            tabs.SelectedIndexChanged += (s, e) => { FitWraps(); if (SpeedVisible) ShowSpeedNow(); };
             if (IsHandleCreated) BeginInvoke((Action)FitWraps); else Shown += (s, e) => FitWraps();
             Th.Apply(this);
             Th.Apply(menu);
@@ -306,7 +305,7 @@ namespace VrcStreamServer
         {
             int tab = tabs.SelectedIndex;
             string log = txtLog.Text, progress = lblProgress.Text;
-            bool startOn = btnStart.Enabled, portOn = btnPort.Enabled, keyOn = btnNewKey.Enabled, listOn = btnPortList.Enabled;
+            bool startOn = btnStart.Enabled, portOn = btnPort.Enabled, keyOn = btnNewKey.Enabled, listOn = btnPortList.Enabled, rulesOn = btnRules.Enabled;
             var size = ClientSize;
 
             SuspendLayout();
@@ -318,7 +317,7 @@ namespace VrcStreamServer
             ClientSize = size;
             tabs.SelectedIndex = tab;
             txtLog.Text = log; txtLog.SelectionStart = log.Length; txtLog.ScrollToCaret();
-            btnStart.Enabled = startOn; btnPort.Enabled = portOn; btnNewKey.Enabled = keyOn; btnPortList.Enabled = listOn;
+            btnStart.Enabled = startOn; btnPort.Enabled = portOn; btnNewKey.Enabled = keyOn; btnPortList.Enabled = listOn; btnRules.Enabled = rulesOn;
             btnStart.Text = server != null ? L.T("サーバー停止") : L.T("サーバー起動");
             ResumeLayout(true);
             Th.TitleBar(this);
@@ -516,10 +515,9 @@ namespace VrcStreamServer
                 RefreshInfo();
                 SetState(L.T("停止中"), Th.Dim);
                 Progress("");
-                btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = true;
+                btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = btnRules.Enabled = true;
                 btnPortList.Enabled = mape != null;
-                _ = RefreshRuleCountAsync();
-                await CheckFirewallAsync(false);
+                _ = RefreshRuleCountAsync(await CheckFirewallAsync(false));
                 StartCategoryWatch();
                 selfInit = true; chkSelf.Checked = settings.SelfGlobal; selfInit = false;
                 await EnsureSelfAccessAsync(false);
@@ -530,6 +528,7 @@ namespace VrcStreamServer
             catch (Exception ex)
             {
                 SetState(L.T("エラー"), Bad);
+                btnRules.Enabled = settings != null;   // 設定を読めていれば、準備に失敗しても規則は消せる
                 Progress(ex.Message);
                 Log(L.T("準備に失敗: ") + ex);
                 MessageBox.Show(this, L.T("準備に失敗しました。\n\n") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -654,8 +653,7 @@ namespace VrcStreamServer
             if (old?.LanIp != net.LanIp || old?.AdapterName != net.AdapterName) ResetReach();
             if (server != null) await ApplyUpnpAsync();
             else { upnpMode = UpnpMode.NotYet; UpdateReachLabels(); }
-            await CheckFirewallAsync(false);
-            await RefreshRuleCountAsync();
+            await RefreshRuleCountAsync(await CheckFirewallAsync(false));
         }
 
         // ================================================================ 外から届くか（実際に届いた接続で判定）
@@ -740,35 +738,55 @@ namespace VrcStreamServer
             speedTimer = new System.Windows.Forms.Timer { Interval = 2000 };
             speedTimer.Tick += async (s, e) =>
             {
-                if (speedBusy) return;
-                speedBusy = true;
-                try
-                {
-                    bool refreshWifi = speedTick++ % 5 == 0;   // Wi-Fi のリンク速度は 10 秒ごと
-                    var (ads, wr) = await Task.Run(() => (LinkSpeed.Adapters(), refreshWifi ? LinkSpeed.WifiRates() : null));
-                    if (wr != null) wifiRates = wr;
-                    var now = DateTime.UtcNow;
-                    double sec = prevBytesAt == default ? 0 : (now - prevBytesAt).TotalSeconds;
-                    var lines = new List<string>();
-                    foreach (var a in ads)
-                    {
-                        string link = a.Wireless && wifiRates.TryGetValue(a.Name, out var r)
-                            ? L.F("リンク 送信 {0:0} / 受信 {1:0} Mbps", r[1], r[0])
-                            : L.F("リンク {0:0} Mbps", a.LinkMbps);
-                        string now2 = "";
-                        if (sec > 0 && prevBytes.TryGetValue(a.Name, out var pb) && a.Sent >= pb.Sent && a.Received >= pb.Received)
-                            now2 = L.F("　今の通信 送信 {0:0.0} / 受信 {1:0.0} Mbps", (a.Sent - pb.Sent) * 8 / sec / 1e6, (a.Received - pb.Received) * 8 / sec / 1e6);
-                        bool used = a.Name == net?.AdapterName;
-                        lines.Add(L.F("{0}{1}：{2}{3}", (used ? "▶ " : "　 "), a.Name, link, now2));
-                    }
-                    prevBytes = ads.ToDictionary(a => a.Name, a => (a.Sent, a.Received));
-                    prevBytesAt = now;
-                    lblSpeed.Text = lines.Count > 0 ? string.Join(Environment.NewLine, lines) : L.T("つながっているネットワークがありません");
-                }
-                catch { }
-                finally { speedBusy = false; UpdateHealth(); }
+                if (SpeedVisible) await UpdateSpeedAsync();
+                else { prevBytesAt = default; speedTick = 0; UpdateHealth(); }   // 見えていない間は測らない。次に見えたら測り直す
             };
             speedTimer.Start();
+        }
+
+        bool SpeedVisible => tabs.SelectedTab == tabNet && WindowState != FormWindowState.Minimized;
+
+        // 「ネットワーク」タブを開いたとき、次の 2 秒を待たずに出す
+        void ShowSpeedNow()
+        {
+            if (speedTimer == null) return;
+            speedTimer.Stop(); speedTimer.Start();
+            _ = UpdateSpeedAsync();
+        }
+
+        async Task UpdateSpeedAsync()
+        {
+            if (speedBusy) return;
+            speedBusy = true;
+            try
+            {
+                bool refreshWifi = speedTick++ % 5 == 0;   // Wi-Fi のリンク速度は 10 秒ごと
+                var (ads, wr) = await Task.Run(() =>
+                {
+                    var list = LinkSpeed.Adapters();
+                    return (list, refreshWifi && list.Any(a => a.Wireless) ? LinkSpeed.WifiRates() : null);   // 有線だけの PC では netsh を動かさない
+                });
+                if (wr != null) wifiRates = wr;
+                var now = DateTime.UtcNow;
+                double sec = prevBytesAt == default ? 0 : (now - prevBytesAt).TotalSeconds;
+                var lines = new List<string>();
+                foreach (var a in ads)
+                {
+                    string link = a.Wireless && wifiRates.TryGetValue(a.Name, out var r)
+                        ? L.F("リンク 送信 {0:0} / 受信 {1:0} Mbps", r[1], r[0])
+                        : L.F("リンク {0:0} Mbps", a.LinkMbps);
+                    string now2 = "";
+                    if (sec > 0 && prevBytes.TryGetValue(a.Name, out var pb) && a.Sent >= pb.Sent && a.Received >= pb.Received)
+                        now2 = L.F("　今の通信 送信 {0:0.0} / 受信 {1:0.0} Mbps", (a.Sent - pb.Sent) * 8 / sec / 1e6, (a.Received - pb.Received) * 8 / sec / 1e6);
+                    bool used = a.Name == net?.AdapterName;
+                    lines.Add(L.F("{0}{1}：{2}{3}", (used ? "▶ " : "　 "), a.Name, link, now2));
+                }
+                prevBytes = ads.ToDictionary(a => a.Name, a => (a.Sent, a.Received));
+                prevBytesAt = now;
+                lblSpeed.Text = lines.Count > 0 ? string.Join(Environment.NewLine, lines) : L.T("つながっているネットワークがありません");
+            }
+            catch { }
+            finally { speedBusy = false; UpdateHealth(); }
         }
 
         // ================================================================ 視聴者ごとの取りこぼし（MediaMTX のログから判定）
@@ -963,29 +981,32 @@ namespace VrcStreamServer
 
         // 使っているネットワークの種類（パブリック／プライベート）で、受信 TCP ポートが許可されているかを確かめて表示する。
         // fix = true なら、足りないときに UAC で規則を追加する（サーバー起動時）
-        async Task CheckFirewallAsync(bool fix)
+        // 戻り値は読んだ規則の一覧（読むのに 2 秒ほどかかるので使い回す）。読めなかった・規則を変えたときは null
+        async Task<List<FwRule>> CheckFirewallAsync(bool fix)
         {
-            if (settings == null) return;
+            if (settings == null) return null;
             if (fwChecking)
             {
                 // 裏の確認（15 秒ごと・起動直後）の最中でも、サーバー起動時の追加は飛ばさない。終わるのを待ってからやり直す
                 // ただし PowerShell が固まったときに起動ごと止まらないよう、待つのは 30 秒まで（過ぎたら従来どおり飛ばす）
-                if (!fix) return;
+                if (!fix) return null;
                 for (int i = 0; fwChecking && i < 150; i++) await Task.Delay(200);
-                if (fwChecking) return;
+                if (fwChecking) return null;
             }
             fwChecking = true;
             int port = settings.RtspPort;
             string adapter = net?.AdapterName;
+            List<FwRule> result = null;
             try
             {
                 if (fix) Progress(L.T("ファイアウォールを確認中..."));
                 var (rules, cat) = await Task.Run(() => (Firewall.List(), Firewall.Category(adapter)));
-                netCategory = cat;
+                netCategory = cat; result = rules.Count > 0 ? rules : null;   // 読み取りに失敗したときも空になるので、空なら使い回さない
                 string where = L.F("このネットワーク（{0}）：{1}", adapter, Firewall.CategoryJa(cat));
                 bool ok = Firewall.HasRule(port, rules, cat);
                 if (!ok && fix)
                 {
+                    result = null;
                     if (Firewall.SavedButInactive(port, rules) && rules.Any(r => r.Matches(port) && r.Covers(cat)))
                         throw new Exception(L.T("規則は保存されていますが、Windows に適用されていません。PC を再起動してください"));
                     Progress(L.T("ファイアウォール規則を追加します（UAC が出たら「はい」）"));
@@ -1010,6 +1031,7 @@ namespace VrcStreamServer
                 lblFirewall.Text = L.T("未設定（") + ex.Message + L.T("）。外からつながりません"); lblFirewall.ForeColor = Bad;
             }
             finally { fwChecking = false; if (fix) Progress(""); }
+            return result;
         }
 
         // ネットワークの種類（パブリック／プライベート）が変わっていないか、15 秒ごとに見る
@@ -1335,11 +1357,11 @@ namespace VrcStreamServer
 
         // 使っていない規則の数を数えて、警告欄に出す
         int unusedRules;
-        async Task RefreshRuleCountAsync()
+        async Task RefreshRuleCountAsync(List<FwRule> fw = null)
         {
             int port = settings.RtspPort; string lan = net?.LanIp;
             int n = 0;
-            try { var fw = await Task.Run(() => Firewall.List()); n += fw.Count - (fw.Any(r => r.Matches(port) && r.Active) ? 1 : 0); } catch { }
+            try { fw = fw ?? await Task.Run(() => Firewall.List()); n += fw.Count - (fw.Any(r => r.Matches(port) && r.Active) ? 1 : 0); } catch { }
             try { var up = await Task.Run(() => RunSta(() => Upnp.List())); n += up.Count(m => !(m.Port == port && m.Client == lan)); } catch { }
             unusedRules = n;
             RefreshInfo();

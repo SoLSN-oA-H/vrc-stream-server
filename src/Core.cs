@@ -569,24 +569,43 @@ namespace VrcStreamServer
             return rules.Any(r => r.Matches(port) && r.Active && r.Covers(category));
         }
 
+        // GetAdapterId は GUID を返すため dynamic では読めない。使うところまでを、Windows の定義（netlistmgr.h）と同じ順で書く
+        [ComImport, Guid("DCB00005-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        interface INetworkConnection
+        {
+            [return: MarshalAs(UnmanagedType.IDispatch)] object GetNetwork();
+            bool IsConnectedToInternet { get; }
+            bool IsConnected { get; }
+            int GetConnectivity();
+            Guid GetConnectionId();
+            Guid GetAdapterId();
+        }
+
         // ネットワークの種類（Public / Private / DomainAuthenticated）。分からなければ null
+        // 15 秒ごとに呼ぶので、PowerShell は起動せず、Windows の Network List Manager に直接聞く
         public static string Category(string adapterName)
         {
             if (string.IsNullOrEmpty(adapterName)) return null;
-            string script = SysExe.PsPrologue + "[Console]::OutputEncoding = [Text.Encoding]::UTF8;" +
-                            $"(Get-NetConnectionProfile -InterfaceAlias {Q(adapterName)} -ErrorAction SilentlyContinue | Select-Object -First 1).NetworkCategory";
             try
             {
-                var psi = new ProcessStartInfo(SysExe.PowerShell, "-NoProfile -NonInteractive -EncodedCommand " + Encode(script))
-                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
-                using (var p = Process.Start(psi))
+                var ni = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == adapterName);
+                if (ni == null) return null;
+                var id = new Guid(ni.Id);
+                dynamic nlm = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B")));
+                foreach (object o in nlm.GetNetworkConnections())
                 {
-                    string s = p.StandardOutput.ReadToEnd().Trim();
-                    p.WaitForExit(10000);
-                    return s.Length > 0 ? s : null;
+                    try
+                    {
+                        var c = (INetworkConnection)o;
+                        if (c.GetAdapterId() != id) continue;
+                        int cat = (int)((dynamic)c.GetNetwork()).GetCategory();
+                        return cat == 0 ? "Public" : cat == 1 ? "Private" : cat == 2 ? "DomainAuthenticated" : null;
+                    }
+                    catch { }   // 切れかけの接続などは読めないことがある
                 }
             }
-            catch { return null; }
+            catch { }
+            return null;
         }
 
         public static string CategoryJa(string c) =>
