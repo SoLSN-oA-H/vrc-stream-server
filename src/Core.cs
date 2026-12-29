@@ -749,13 +749,15 @@ namespace VrcStreamServer
         internal static string ExePath => System.Windows.Forms.Application.ExecutablePath;
         internal static Version Current => Version3(typeof(Updates).Assembly.GetName().Version);
         static Version Version3(Version v) => new Version(v.Major, v.Minor, v.Build);
-        static string StagedPath(string exe) => Path.ChangeExtension(exe, ".new.exe");
-        static string BackupPath(string exe) => Path.ChangeExtension(exe, ".old.exe");
+        // 起動時に片付けるので、利用者が自分で付けた控えの名前（.old.exe など）と重ならない名前にする
+        static string StagedPath(string exe) => Path.ChangeExtension(exe, ".update-new.exe");
+        static string BackupPath(string exe) => Path.ChangeExtension(exe, ".update-old.exe");
 
         public sealed class Release
         {
             public string Tag { get; }
             public Version Version { get; }
+            internal string Signature, Key;   // Download で確かめた署名。入れ替えた後にもう一度使う
             internal Release(string tag, Version version) { Tag = tag; Version = version; }
         }
 
@@ -839,12 +841,8 @@ namespace VrcStreamServer
                     string signature = Encoding.ASCII.GetString(sig.ToArray());
                     if (!SignatureShape(signature)) throw new SignatureException();
                     Receive(url, file, MaxExeBytes, progress, token, false);
-                    file.Position = 0;
-                    using (var sha = SHA256.Create())
-                    {
-                        var hex = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
-                        if (!SignatureOk(release.Version, hex, file.Length, signature, key)) throw new SignatureException();
-                    }
+                    release.Signature = signature; release.Key = key;
+                    CheckSignature(file, release);
                 }
                 using (File.OpenRead(part))
                 {
@@ -912,6 +910,16 @@ namespace VrcStreamServer
             }
         }
 
+        static void CheckSignature(FileStream file, Release release)
+        {
+            file.Position = 0;
+            using (var sha = SHA256.Create())
+            {
+                var hex = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+                if (!SignatureOk(release.Version, hex, file.Length, release.Signature, release.Key)) throw new SignatureException();
+            }
+        }
+
         static bool SignatureShape(string s) => s != null && System.Text.RegularExpressions.Regex.IsMatch(s, @"\A[A-Za-z0-9_-]{40,200}\z");
 
         internal static bool SignatureOk(Version version, string hex, long size, string signature, string publicKey)
@@ -930,16 +938,16 @@ namespace VrcStreamServer
 
         static byte[] Base64Url(string s) => Convert.FromBase64String(s.Replace('-', '+').Replace('_', '/') + new string('=', (4 - s.Length % 4) % 4));
 
-        internal static void Install(string exe)
+        internal static void Install(string exe, Release release)
         {
-            Install(exe, path =>
+            Install(exe, release, path =>
             {
                 using (var process = Process.Start(new ProcessStartInfo(path, "--restarted") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path) }))
                     if (process == null) throw new IOException(L.T("新しい版を起動できませんでした。"));
             });
         }
 
-        internal static void Install(string exe, Action<string> restart)
+        internal static void Install(string exe, Release release, Action<string> restart)
         {
             string staged = StagedPath(exe), backup = BackupPath(exe);
             if (!File.Exists(exe) || !File.Exists(staged)) throw new FileNotFoundException(L.T("入れ替える exe が見つかりません。"));
@@ -950,20 +958,36 @@ namespace VrcStreamServer
             {
                 File.Move(staged, exe);
                 installed = true;
-                restart(exe);
+                // 確かめてから起動するまでに差し替えられないよう、書き込みも削除もできない形で開いたまま、もう一度確かめて起動する
+                using (var held = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    CheckSignature(held, release);
+                    restart(exe);
+                }
             }
             catch (Exception error)
             {
                 try
                 {
-                    if (installed) File.Move(exe, staged);
-                    File.Move(backup, exe);
+                    if (installed) MoveBack(exe, staged);
+                    MoveBack(backup, exe);
                 }
                 catch (Exception restore)
                 {
                     throw new IOException(L.F("元に戻せませんでした。控え：{0}", backup), new AggregateException(error, restore));
                 }
                 throw;
+            }
+        }
+
+        // ウイルス対策などが一瞬つかんでいるだけなら、待てば戻せる
+        static void MoveBack(string from, string to)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { File.Move(from, to); return; }
+                catch (IOException) when (i < 10) { Thread.Sleep(300); }
+                catch (UnauthorizedAccessException) when (i < 10) { Thread.Sleep(300); }
             }
         }
 

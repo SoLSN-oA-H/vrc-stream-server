@@ -331,7 +331,7 @@ namespace VrcStreamServer
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                 if (!UpdateUiAlive || cancellation.IsCancellationRequested) return;
                 if (UpdateBlocked) throw new InvalidOperationException(L.T("準備またはサーバーの起動が終わってから、もう一度お試しください。"));
-                Updates.Install(exe);
+                Updates.Install(exe, latest);
                 staged = false;
                 updateCancellation = null;
                 cancellation.Dispose();
@@ -834,6 +834,7 @@ namespace VrcStreamServer
         }
 
         // ルーターへのポート開放（UPnP）。既定の経路でないネットワークでは使わない（どのルーターに登録されるか保証できないため）
+        (Task Task, int Port, string Lan) upnpMapping;   // 登録中のもの。終わる前に閉じても、登録だけが残らないように
         async Task ApplyUpnpAsync()
         {
             int port = settings.RtspPort;
@@ -843,10 +844,17 @@ namespace VrcStreamServer
             {
                 if (lan == null) throw new Exception(L.T("LAN IP が分かりません"));
                 if (!net.IsDefault) { upnpMode = UpnpMode.Manual; return; }
-                upnpDetail = await Task.Run(() => RunSta(() => Upnp.Map(port, lan)));
+                var mapping = Task.Run(() =>
+                {
+                    var detail = RunSta(() => Upnp.Map(port, lan));
+                    try { Upnp.SaveRecord(UpnpRecordPath, port, lan); } catch { }
+                    return detail;
+                });
+                upnpMapping = (mapping, port, lan);
+                upnpDetail = await mapping;
                 upnpMode = UpnpMode.Mapped;
-                try { Upnp.SaveRecord(UpnpRecordPath, port, lan); } catch { }
                 Log(L.T("ルーター（UPnP）：") + upnpDetail);
+                if (server == null || stopping) RemoveUpnpMapping();   // 登録を待つ間にサーバーが止まっていた
             }
             catch (Exception ex)
             {
@@ -1269,6 +1277,15 @@ namespace VrcStreamServer
         // このアプリが登録した UPnP のポート開放を消す（UAC は要らない）。サーバー停止・異常終了・アプリ終了・次回起動時に呼ぶ
         void RemoveUpnpMapping()
         {
+            var mapping = upnpMapping;
+            bool settled = true;
+            try { settled = mapping.Task == null || mapping.Task.Wait(4000); } catch { }   // 登録の失敗は、登録した側が知らせる
+            if (!settled)
+            {
+                // まだ登録中。記録だけ残し、次に起動したときに消す（前の登録の記録があれば、そちらを消し忘れないよう上書きしない）
+                try { if (!File.Exists(UpnpRecordPath)) Upnp.SaveRecord(UpnpRecordPath, mapping.Port, mapping.Lan); } catch { }
+                return;
+            }
             if (!Upnp.LoadRecord(UpnpRecordPath, out int port, out string client)) { try { File.Delete(UpnpRecordPath); } catch { } return; }
             var t = Task.Run(() => RunSta(() => { Upnp.Remove(port, client); return true; }));
             bool done = false;
