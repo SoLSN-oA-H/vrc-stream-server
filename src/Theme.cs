@@ -20,6 +20,16 @@ namespace VrcStreamServer
         }
 
         // Windows の「アプリのモード」がダークかどうか（読めなければライト）
+        // ダークのとき、押せないボタンの字は Windows が黒っぽく描いて読めないので、灰色で描き直す
+        static void PaintDisabled(object sender, PaintEventArgs e)
+        {
+            var b = (Button)sender;
+            if (b.Enabled) return;
+            var r = Rectangle.Inflate(b.ClientRectangle, -2, -2);
+            using (var bg = new SolidBrush(b.BackColor)) e.Graphics.FillRectangle(bg, r);
+            TextRenderer.DrawText(e.Graphics, b.Text, b.Font, r, Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+
         public static bool WindowsIsDark()
         {
             try
@@ -97,6 +107,7 @@ namespace VrcStreamServer
                         b.FlatAppearance.MouseDownBackColor = Color.FromArgb(85, 85, 85);
                         b.BackColor = ButtonBack;
                         b.UseVisualStyleBackColor = false;
+                        b.Paint -= PaintDisabled; b.Paint += PaintDisabled;
                     }
                     if (b.ForeColor == SystemColors.ControlText) b.ForeColor = Fore;
                     break;

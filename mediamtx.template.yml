@@ -98,9 +98,6 @@ authHTTPAddress:
 # openssl s_client -connect auth_http_domain:443 </dev/null 2>/dev/null | sed -n '/BEGIN/,/END/p' > server.crt
 # openssl x509 -in server.crt -noout -fingerprint -sha256 | cut -d "=" -f2 | tr -d ':'
 authHTTPFingerprint:
-# Actions to exclude from HTTP-based authentication.
-# Format is the same as the one of user permissions.
-authHTTPExclude: []
 
 # JWT-based authentication.
 # Users have to log in through an external identity server and obtain a JWT.
@@ -126,13 +123,15 @@ authJWTJWKS:
 authJWTJWKSFingerprint:
 # name of the claim that contains permissions.
 authJWTClaimKey: mediamtx_permissions
-# Actions to exclude from JWT-based authentication.
-# Format is the same as the one of user permissions.
-authJWTExclude: []
 # Expected issuer (iss) claim in the JWT. Leave empty to skip validation.
 authJWTIssuer:
 # Expected audience (aud) claim in the JWT. Leave empty to skip validation.
 authJWTAudience:
+
+###############################################
+# Global settings -> Web UI
+
+ui: false
 
 ###############################################
 # Global settings -> Control API
@@ -150,9 +149,6 @@ apiEncryption: false
 apiServerKey: server.key
 # Path to the server certificate.
 apiServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-apiAllowOrigins: []
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -174,9 +170,6 @@ metricsEncryption: false
 metricsServerKey: server.key
 # Path to the server certificate.
 metricsServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-metricsAllowOrigins: []
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.
@@ -198,9 +191,6 @@ pprofEncryption: false
 pprofServerKey: server.key
 # Path to the server certificate.
 pprofServerCert: server.crt
-# Allowed CORS origins.
-# Supports wildcards: ['http://*.example.com']
-pprofAllowOrigins: []
 # IPs or CIDRs of proxies placed before the HTTP server.
 # These proxies can use the X-Forwarded-For header to set the real IP of clients,
 # and the X-Forwarded-Proto header to set the original protocol.

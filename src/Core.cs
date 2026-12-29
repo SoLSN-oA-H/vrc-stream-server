@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace VrcStreamServer
@@ -734,11 +735,267 @@ namespace VrcStreamServer
         }
     }
 
+    public static class Updates
+    {
+        const string ApiUrl = "https://api.github.com/repos/SoLSN-oA-H/vrc-stream-server/releases/latest";
+        public const string ReleasesUrl = "https://github.com/SoLSN-oA-H/vrc-stream-server/releases/latest";
+        const int MaxResponseBytes = 1024 * 1024;
+        const int MaxExeBytes = 200 * 1024 * 1024;
+        const string ReleaseKey = "RUNTMSAAAAB-2jqejR2aIr7NiTeaDesJQEn-m6RFmD-c8MiJC-Z4NOLr-d-DpFv_jAT8dDUnvjznu1ohehkj6ibhVR4wA4sy";
+        const string DownloadRoot = "https://github.com/SoLSN-oA-H/vrc-stream-server/releases/download/";
+        static readonly object CleanupGate = new object();
+        static bool downloadStarted;
+
+        internal static string ExePath => System.Windows.Forms.Application.ExecutablePath;
+        internal static Version Current => Version3(typeof(Updates).Assembly.GetName().Version);
+        static Version Version3(Version v) => new Version(v.Major, v.Minor, v.Build);
+        static string StagedPath(string exe) => Path.ChangeExtension(exe, ".new.exe");
+        static string BackupPath(string exe) => Path.ChangeExtension(exe, ".old.exe");
+
+        public sealed class Release
+        {
+            public string Tag { get; }
+            public Version Version { get; }
+            internal Release(string tag, Version version) { Tag = tag; Version = version; }
+        }
+
+        internal sealed class SignatureException : Exception { }
+
+        public static Version ParseTag(string tag)
+        {
+            if (tag == null || !System.Text.RegularExpressions.Regex.IsMatch(tag, @"\Av?[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z"))
+                return null;
+            return Version.Parse(tag[0] == 'v' ? tag.Substring(1) : tag);
+        }
+
+        // null は通信失敗、または版を判定できない応答。
+        public static Release GetLatest()
+        {
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create(ApiUrl);
+                request.Method = "GET";
+                request.UserAgent = "VrcStreamServer";
+                request.Timeout = request.ReadWriteTimeout = 10000;
+                request.AllowAutoRedirect = false;
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > MaxResponseBytes) return null;
+                    using (var stream = response.GetResponseStream())
+                    using (var body = new MemoryStream())
+                    {
+                        var buffer = new byte[8192];
+                        int n;
+                        while ((n = stream.Read(buffer, 0, Math.Min(buffer.Length, MaxResponseBytes + 1 - (int)body.Length))) > 0)
+                        {
+                            if (body.Length + n > MaxResponseBytes) return null;
+                            body.Write(buffer, 0, n);
+                        }
+                        var json = new UTF8Encoding(false, true).GetString(body.ToArray());
+                        var fields = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+                        string tag = fields != null && fields.TryGetValue("tag_name", out var value) ? value as string : null;
+                        var version = ParseTag(tag);
+                        return version == null ? null : new Release(tag, version);
+                    }
+                }
+            }
+            catch (WebException ex) { ex.Response?.Dispose(); return null; }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
+
+        internal static void Download(Release release, string exe, Action<long, long> progress, CancellationToken token
+#if UPDATE_TEST
+            , string testKey = ReleaseKey
+#endif
+            )
+        {
+            if (release == null || ParseTag(release.Tag) != release.Version || release.Version <= Current)
+                throw new InvalidDataException(L.T("今より新しい版ではありません。"));
+            string staged = StagedPath(exe), part = staged + ".part";
+            string url = DownloadRoot + release.Tag + "/VrcStreamServer.exe";
+            string key = ReleaseKey;
+#if UPDATE_TEST
+            url = "http://127.0.0.1:18080/" + release.Tag + "/VrcStreamServer.exe";
+            key = testKey;
+#endif
+            bool ownsPart = false;
+            try
+            {
+                FileStream file;
+                lock (CleanupGate)
+                {
+                    downloadStarted = true; // 起動時の再試行で今回の一時ファイルを消さない。
+                    File.Delete(staged);
+                    File.Delete(part);
+                    file = new FileStream(part, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+                    ownsPart = true;
+                }
+                using (file)
+                using (var sig = new MemoryStream())
+                {
+                    Receive(url + ".sig", sig, 512, null, token, true);
+                    string signature = Encoding.ASCII.GetString(sig.ToArray());
+                    if (!SignatureShape(signature)) throw new SignatureException();
+                    Receive(url, file, MaxExeBytes, progress, token, false);
+                    file.Position = 0;
+                    using (var sha = SHA256.Create())
+                    {
+                        var hex = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+                        if (!SignatureOk(release.Version, hex, file.Length, signature, key)) throw new SignatureException();
+                    }
+                }
+                using (File.OpenRead(part))
+                {
+                    AssemblyName assembly;
+                    try { assembly = AssemblyName.GetAssemblyName(part); }
+                    catch (BadImageFormatException) { throw new InvalidDataException(L.T("ファイルのアプリ名または版が一致しません。")); }
+                    if (assembly.Name != "VrcStreamServer" || Version3(assembly.Version) != release.Version)
+                        throw new InvalidDataException(L.T("ファイルのアプリ名または版が一致しません。"));
+                }
+                token.ThrowIfCancellationRequested();
+                File.Move(part, staged);
+            }
+            finally { if (ownsPart) TryDelete(part); }
+        }
+
+        static void Receive(string url, Stream output, int max, Action<long, long> progress, CancellationToken token, bool signature)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = "VrcStreamServer";
+            request.AllowAutoRedirect = true;
+            request.Timeout = request.ReadWriteTimeout = 30000;
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (deadline.Token.Register(request.Abort))
+            {
+                deadline.CancelAfter(30000);
+                try
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    using (var response = (HttpWebResponse)request.GetResponse())
+                    {
+                        var uri = response.ResponseUri;
+                        bool transportOk = uri.Scheme == Uri.UriSchemeHttps;
+#if UPDATE_TEST
+                        transportOk = uri.Scheme == Uri.UriSchemeHttp && uri.Host == "127.0.0.1" && uri.Port == 18080;
+#endif
+                        if (!transportOk || response.StatusCode != HttpStatusCode.OK)
+                            throw new IOException(L.T("更新ファイルを取得できませんでした。"));
+                        long length = response.ContentLength, total = 0;
+                        if (length > max) throw signature ? (Exception)new SignatureException() : new IOException(L.T("更新ファイルの大きさが正しくありません。"));
+                        using (var input = response.GetResponseStream())
+                        {
+                            var buffer = new byte[81920];
+                            int n;
+                            progress?.Invoke(0, length);
+                            while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                deadline.Token.ThrowIfCancellationRequested();
+                                deadline.CancelAfter(30000);   // 全体ではなく、30 秒まったく届かないときだけ中止する（遅い回線でも最後まで落とせるように）
+                                total += n;
+                                if (total > max) throw signature ? (Exception)new SignatureException() : new IOException(L.T("更新ファイルの大きさが正しくありません。"));
+                                output.Write(buffer, 0, n);
+                                progress?.Invoke(total, length);
+                            }
+                            if (length >= 0 && length != total)
+                                throw new IOException(L.T("更新ファイルの大きさが正しくありません。"));
+                        }
+                    }
+                }
+                catch (WebException ex) { ex.Response?.Dispose(); throw; }
+                finally
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (deadline.IsCancellationRequested) throw new TimeoutException(L.T("更新ファイルのダウンロードがタイムアウトしました。"));
+                }
+            }
+        }
+
+        static bool SignatureShape(string s) => s != null && System.Text.RegularExpressions.Regex.IsMatch(s, @"\A[A-Za-z0-9_-]{40,200}\z");
+
+        internal static bool SignatureOk(Version version, string hex, long size, string signature, string publicKey)
+        {
+            if (!SignatureShape(signature)) return false;
+            try
+            {
+                var message = Encoding.UTF8.GetBytes("vrc-stream-server-update\n" + version.ToString(3) + "\n" + hex + "\n" + size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                using (var key = CngKey.Import(Base64Url(publicKey), CngKeyBlobFormat.EccPublicBlob))
+                using (var signer = new ECDsaCng(key) { HashAlgorithm = CngAlgorithm.Sha256 })
+                    return signer.VerifyData(message, Base64Url(signature));
+            }
+            catch (FormatException) { return false; }
+            catch (CryptographicException) { return false; }
+        }
+
+        static byte[] Base64Url(string s) => Convert.FromBase64String(s.Replace('-', '+').Replace('_', '/') + new string('=', (4 - s.Length % 4) % 4));
+
+        internal static void Install(string exe)
+        {
+            Install(exe, path =>
+            {
+                using (var process = Process.Start(new ProcessStartInfo(path, "--restarted") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path) }))
+                    if (process == null) throw new IOException(L.T("新しい版を起動できませんでした。"));
+            });
+        }
+
+        internal static void Install(string exe, Action<string> restart)
+        {
+            string staged = StagedPath(exe), backup = BackupPath(exe);
+            if (!File.Exists(exe) || !File.Exists(staged)) throw new FileNotFoundException(L.T("入れ替える exe が見つかりません。"));
+            File.Delete(backup);
+            File.Move(exe, backup);
+            bool installed = false;
+            try
+            {
+                File.Move(staged, exe);
+                installed = true;
+                restart(exe);
+            }
+            catch (Exception error)
+            {
+                try
+                {
+                    if (installed) File.Move(exe, staged);
+                    File.Move(backup, exe);
+                }
+                catch (Exception restore)
+                {
+                    throw new IOException(L.F("元に戻せませんでした。控え：{0}", backup), new AggregateException(error, restore));
+                }
+                throw;
+            }
+        }
+
+        internal static void DiscardStaged(string exe) => TryDelete(StagedPath(exe));
+
+        internal static async System.Threading.Tasks.Task CleanUpAsync(string exe)
+        {
+            var staged = StagedPath(exe);
+            for (int i = 0; i < 5; i++)
+            {
+                lock (CleanupGate)
+                {
+                    if (downloadStarted || !File.Exists(exe)) return;
+                    if (TryDelete(BackupPath(exe)) & TryDelete(staged) & TryDelete(staged + ".part")) return;
+                }
+                await System.Threading.Tasks.Task.Delay(1000).ConfigureAwait(false);
+            }
+        }
+
+        static bool TryDelete(string path)
+        {
+            try { File.Delete(path); return true; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+    }
+
     // ---------------------------------------------------------------- MediaMTX
     public static class MediaMtx
     {
-        public const string Version = "v1.21.4";
-        public const string ZipSha256 = "835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8";
+        public const string Version = "v1.23.0";
+        public const string ZipSha256 = "4bd2a2d5347c9644faa1479aacfb6bd7d376870f4b27a60de829ac8d3c5a1534";
         public static string ZipUrl => $"https://github.com/bluenviron/mediamtx/releases/download/{Version}/mediamtx_{Version}_windows_amd64.zip";
 
         // exe に同梱した MediaMTX（vendor の zip を埋め込み）を展開する。同梱されていなければ false

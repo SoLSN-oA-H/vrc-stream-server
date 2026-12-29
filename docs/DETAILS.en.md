@@ -50,6 +50,12 @@ Port forwarding on your router is required for viewers over the internet (if the
 - **Rule management**: lists the firewall rules and UPnP entries created by this app as in use / unused / duplicate, and lets you delete them (you can remove everything here when you stop using the app)
 - **Double router warning**: shown when there are two routers between the PC and the internet (e.g. modem → another router → PC). Then the outer router must also forward "port → the inner router's WAN IP". If it still does not work, connect the PC directly to the outer router (or a device in AP mode)
 
+## Updates
+
+The app contacts GitHub for updates only when you click “Check for updates.” If a new version is available and you confirm, the app downloads it, verifies the signature, replaces the exe, and restarts. Your settings are kept, but any stream is interrupted. Click “Start server” after the app restarts.
+
+Version 1.0.0 has no update button. For the first update only, close the app and manually replace the exe with the new one from [Releases](https://github.com/SoLSN-oA-H/vrc-stream-server/releases).
+
 ## OBS settings
 
 - Settings → Stream: Service "Custom", Server `rtmp://127.0.0.1/live`, Stream key: copy it from the app (including `?user=obs&pass=...`)
@@ -102,7 +108,7 @@ Caveats:
 
 ## Configuration (mediamtx.template.yml)
 
-Only the following are changed from the official MediaMTX v1.21.4 default `mediamtx.yml`:
+Main changes from the official MediaMTX v1.23.0 default `mediamtx.yml` are listed below. Viewers are capped at 50; the web UI (`ui`) stays disabled, as in the defaults.
 
 - `writeQueueSize: 16384` (default 512; prevents queue overflow when a keyframe arrives at 200 Mbps; must be a power of 2)
 - `rtspTransports: [tcp]`

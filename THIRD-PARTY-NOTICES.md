@@ -1,6 +1,6 @@
 # Third-party notices
 
-This software bundles MediaMTX v1.21.4 (https://github.com/bluenviron/mediamtx), licensed under the MIT License:
+This software bundles MediaMTX v1.23.0 (https://github.com/bluenviron/mediamtx), licensed under the MIT License:
 
 ```
 MIT License

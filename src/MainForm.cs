@@ -26,7 +26,11 @@ namespace VrcStreamServer
         NetInfo net;
         MapE mape;
         Process server;
-        bool ready, stopping, fetching;
+        bool ready, stopping, fetching, checkingUpdates, preparing = true, startingServer, restartingServer, closeAfterUpdate;
+        CancellationTokenSource updateCancellation;
+        string progressText = "";
+        long updateReceived, updateLength;
+        Button btnUpdate;
         string videoCodec;   // OBS から来ている映像のコーデック（H264 / H265 / AV1 など）
         StatusSnapshot prevSnap;
         DateTime prevTime;
@@ -81,7 +85,18 @@ namespace VrcStreamServer
             timer.Tick += (s, e) => PollStatus();
             Shown += async (s, e) => await PrepareAsync();
             // サーバーが動いていないときも、残っている UPnP の登録は消してから閉じる
-            FormClosing += (s, e) => { bool running = server != null; StopServer(); if (!running) RemoveUpnpMapping(); };
+            FormClosing += (s, e) =>
+            {
+                if (updateCancellation != null)
+                {
+                    closeAfterUpdate = true;
+                    updateCancellation.Cancel();
+                    if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
+                }
+                bool running = server != null;
+                StopServer();
+                if (!running) RemoveUpnpMapping();
+            };
             // 「Windows に合わせる」のときは、Windows 側でライト／ダークを切り替えたら追いかける
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsThemeChanged;
             FormClosed += (s, e) => Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsThemeChanged;
@@ -121,9 +136,13 @@ namespace VrcStreamServer
             if (L.Lang == "zh") menu.Items.AddRange(new ToolStripItem[] { afd, kofi }); else menu.Items.AddRange(new ToolStripItem[] { kofi, afd });
             // 支援先が 1 つだけなら、メニューを出さずにそのまま開く
             btnDonate.Click += (s, e) => { if (Donate.All.Length == 1) Donate.Open(Donate.All[0]); else menu.Show(btnDonate, new Point(0, btnDonate.Height)); };
-            // 支援・明るさ・言語は 1 つの入れ物に右から並べ、窓が狭いときは 2 段に折り返す（重ならないように）
+            btnUpdate = new Button { AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3) };
+            RefreshUpdateButton();
+            btnUpdate.Click += async (s, e) => await CheckUpdatesAsync();
+            // 右から並べる。上の段：明るさ・言語、下の段：更新・支援（窓が狭ければさらに折り返す。重ならないように）
             var opts = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.RightToLeft, Margin = Padding.Empty };
-            opts.Controls.AddRange(new Control[] { cboLang, cboTheme, btnDonate });
+            opts.Controls.AddRange(new Control[] { cboLang, cboTheme, btnDonate, btnUpdate });
+            opts.SetFlowBreak(cboTheme, true);
             head.Controls.Add(lblState, 0, 0); head.Controls.Add(opts, 1, 0); head.Controls.Add(btnStart, 2, 0);
             // 進み具合の文は長くなるので、ボタンの並びに入れず下の行に横幅いっぱいで出す（狭いと 1 文字ずつ折り返されるため）
             head.Controls.Add(lblProgress, 0, 1); head.SetColumnSpan(lblProgress, 3);
@@ -247,6 +266,106 @@ namespace VrcStreamServer
             Th.Apply(menu);
         }
 
+        bool UpdateUiAlive => !IsDisposed && !Disposing && IsHandleCreated;
+        bool UpdateBlocked => preparing || startingServer || restartingServer;
+
+        void RefreshUpdateButton()
+        {
+            btnUpdate.Text = L.T(updateCancellation != null ? "更新中..." : checkingUpdates ? "確認中..." : "更新を確認");
+            btnUpdate.Enabled = !checkingUpdates;
+        }
+
+        void OfferReleasePage(string text)
+        {
+            if (MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            try { Process.Start(new ProcessStartInfo(Updates.ReleasesUrl) { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception) { Log(Updates.ReleasesUrl); }
+        }
+
+        async Task CheckUpdatesAsync()
+        {
+            if (checkingUpdates) return;
+            checkingUpdates = true;
+            string exe = Updates.ExePath;
+            bool staged = false;
+            try
+            {
+                RefreshUpdateButton();
+                var latest = await Task.Run(Updates.GetLatest);
+                if (!UpdateUiAlive) return;
+                var current = Updates.Current;
+                if (latest == null)
+                {
+                    OfferReleasePage(L.T("更新を確認できませんでした。\n配布ページを開いて確かめますか？"));
+                    return;
+                }
+                if (latest.Version <= current)
+                {
+                    MessageBox.Show(this, L.F("最新の版です（{0}）。", current), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                bool wasRunning = server != null && !stopping;
+                var text = L.F("新しい版 {0} があります（今の版は {1}）。\n更新しますか？\n\nダウンロードして確かめてから入れ替え、アプリを起動し直します。設定は消えません。", latest.Version, current);
+                if (wasRunning) text += L.T("\n\n今の配信は切れます。起動し直したあと、「サーバー起動」を押してください。");
+                if (MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes || !UpdateUiAlive) return;
+
+                var cancellation = updateCancellation = new CancellationTokenSource();
+                RefreshUpdateButton();
+                updateReceived = 0; updateLength = -1;
+                RenderProgress();
+                long previous = -1;
+                IProgress<(long Received, long Length)> progress = new Progress<(long, long)>(p =>
+                {
+                    if (!UpdateUiAlive || closeAfterUpdate || updateCancellation != cancellation) return;
+                    (updateReceived, updateLength) = p;
+                    RenderProgress();
+                });
+                await Task.Run(() => Updates.Download(latest, exe, (received, length) =>
+                {
+                    long step = length > 0 ? received * 100 / length : received / (512 * 1024);
+                    if (step != previous) { previous = step; progress.Report((received, length)); }
+                }, cancellation.Token));
+                staged = true;
+                if (!UpdateUiAlive || cancellation.IsCancellationRequested) return;
+                if (!wasRunning && server != null && !stopping && MessageBox.Show(this, L.T("入れ替えると、今の配信は切れます。続けますか？"),
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                if (!UpdateUiAlive || cancellation.IsCancellationRequested) return;
+                if (UpdateBlocked) throw new InvalidOperationException(L.T("準備またはサーバーの起動が終わってから、もう一度お試しください。"));
+                Updates.Install(exe);
+                staged = false;
+                updateCancellation = null;
+                cancellation.Dispose();
+                Close();
+            }
+            catch (OperationCanceledException) when (updateCancellation?.IsCancellationRequested == true) { }
+            catch (Updates.SignatureException)
+            {
+                if (UpdateUiAlive && !closeAfterUpdate)
+                    MessageBox.Show(this, L.T("ダウンロードしたファイルの署名が正しくありません。偽物かもしれないので入れませんでした。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                if (UpdateUiAlive && !closeAfterUpdate)
+                {
+                    var reason = ex.Message.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? ex.GetType().Name;
+                    OfferReleasePage(reason + "\n\n" + L.T("更新できませんでした。\n配布ページを開きますか？"));
+                }
+            }
+            finally
+            {
+                if (staged) Updates.DiscardStaged(exe);
+                updateCancellation?.Dispose();
+                updateCancellation = null;
+                checkingUpdates = false;
+                if (UpdateUiAlive)
+                {
+                    RefreshUpdateButton();
+                    RenderProgress();
+                    if (closeAfterUpdate) Close();
+                }
+            }
+        }
+
         // タブの中身を上から順に積む入れ物
         static TableLayoutPanel Column(TabPage page)
         {
@@ -304,7 +423,7 @@ namespace VrcStreamServer
         void RebuildUi()
         {
             int tab = tabs.SelectedIndex;
-            string log = txtLog.Text, progress = lblProgress.Text;
+            string log = txtLog.Text;
             bool startOn = btnStart.Enabled, portOn = btnPort.Enabled, keyOn = btnNewKey.Enabled, listOn = btnPortList.Enabled, rulesOn = btnRules.Enabled;
             var size = ClientSize;
 
@@ -323,7 +442,8 @@ namespace VrcStreamServer
             Th.TitleBar(this);
             Invalidate(true);
 
-            if (!ready) { SetState(L.T("準備中"), Th.Dim); Progress(progress); UpdateHealth(); return; }
+            RenderProgress();
+            if (!ready) { SetState(L.T("準備中"), Th.Dim); UpdateHealth(); return; }
             mape = MapE.Detect(net?.Ipv6);   // 回線名を新しい言語で作り直す
             GeoLookup.Clear();
             PopulateNetworks();
@@ -442,7 +562,16 @@ namespace VrcStreamServer
         }
 
         void UI(Action a) { if (IsDisposed) return; if (InvokeRequired) BeginInvoke(a); else a(); }
-        void Progress(string s) => UI(() => { lblProgress.Text = s; lblProgress.Visible = s.Length > 0; });   // 空のときは行ごと詰める
+        void Progress(string s) => UI(() => { progressText = s; RenderProgress(); });
+
+        void RenderProgress()
+        {
+            string text = updateCancellation == null ? progressText : updateLength > 0
+                ? L.F("更新をダウンロード中... {0}%", updateReceived * 100 / updateLength)
+                : L.F("更新をダウンロード中... {0:0.0} MB", updateReceived / (1024.0 * 1024));
+            lblProgress.Text = text;
+            lblProgress.Visible = text.Length > 0;
+        }
 
         void Log(string line)
         {
@@ -533,6 +662,7 @@ namespace VrcStreamServer
                 Log(L.T("準備に失敗: ") + ex);
                 MessageBox.Show(this, L.T("準備に失敗しました。\n\n") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally { preparing = false; }
         }
 
         void RefreshInfo()
@@ -1056,7 +1186,14 @@ namespace VrcStreamServer
         // ================================================================ サーバー起動・停止
         async Task StartServerAsync()
         {
-            if (!ready) return;
+            if (!ready || startingServer) return;
+            startingServer = true;
+            try { await StartServerCoreAsync(); }
+            finally { startingServer = false; }
+        }
+
+        async Task StartServerCoreAsync()
+        {
             btnStart.Enabled = btnPort.Enabled = btnNewKey.Enabled = false;
             SetState(L.T("起動中"), Th.Dim);
             int port = settings.RtspPort;
@@ -1167,13 +1304,18 @@ namespace VrcStreamServer
 
         async Task RestartIfRunningAsync()
         {
-            if (server == null) return;
-            var p = server;
-            StopServer();
-            await Task.Run(() => { try { p.WaitForExit(5000); } catch { } });
-            // 終了の後始末をここで済ませる。後から届く終了の知らせが、起動中の新しいサーバーのボタンや状態を書き換えないように
-            if (server == p) OnServerExited(p);
-            await StartServerAsync();
+            if (server == null || restartingServer) return;
+            restartingServer = true;
+            try
+            {
+                var p = server;
+                StopServer();
+                await Task.Run(() => { try { p.WaitForExit(5000); } catch { } });
+                // 終了の後始末をここで済ませる。後から届く終了の知らせが、起動中の新しいサーバーのボタンや状態を書き換えないように
+                if (server == p) OnServerExited(p);
+                await StartServerAsync();
+            }
+            finally { restartingServer = false; }
         }
 
         // ================================================================ 状態表示

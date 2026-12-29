@@ -30,13 +30,14 @@ namespace VrcStreamServer
                 ? "VrcStreamServer.Test." + Guid.NewGuid().ToString("N") : "VrcStreamServer.SingleInstance";
             using (var mutex = new Mutex(true, mutexName, out bool first))
             {
-                // 言語の切り替えで再起動したときは、前のプロセスが終わるのを少し待つ
-                if (!first) { try { first = mutex.WaitOne(5000); } catch (AbandonedMutexException) { first = true; } }
+                // 更新直後は旧プロセスがサーバーと UPnP を片付けるまで待つ。
+                if (!first) { try { first = mutex.WaitOne(Array.IndexOf(args, "--restarted") >= 0 ? 20000 : 5000); } catch (AbandonedMutexException) { first = true; } }
                 if (!first)
                 {
                     MessageBox.Show("VRC Stream Server はすでに起動しています。", "VRC Stream Server", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
                 }
+                _ = System.Threading.Tasks.Task.Run(() => Updates.CleanUpAsync(Updates.ExePath));
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);

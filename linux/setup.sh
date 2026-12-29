@@ -6,10 +6,10 @@
 #   --obs-ip: only this IP may connect to RTMP :1935 (recommended; RTMP is not encrypted)
 set -euo pipefail
 
-MTX_VERSION=v1.21.4
+MTX_VERSION=v1.23.0
 declare -A MTX_SHA=(
-  [amd64]=be0c05d9c8af8338116977e7f1c3fcb409fbf882075e5ab075cf8baad76a59d2
-  [arm64]=47784081da54c0608ea4dc359f5cfb19880209434769c532b3ed3a67ea99c29d
+  [amd64]=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc
+  [arm64]=012019f4a4b63f3b6a0fded157ec849b0731e16a650e074ce0111f6769dbb8ef
 )
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,16 +45,20 @@ randstr() { (set +o pipefail; LC_ALL=C tr -dc 'abcdefghijkmnpqrstuvwxyz23456789'
 mkdir -p "$DEST"
 
 # 1. MediaMTX
-if [ ! -x "$DEST/mediamtx" ]; then
-  tgz="mediamtx_${MTX_VERSION}_linux_${ARCH}.tar.gz"
-  tmp="$(mktemp -d)"
-  echo "downloading MediaMTX $MTX_VERSION ($ARCH)..."
-  curl -fsSL -o "$tmp/$tgz" "https://github.com/bluenviron/mediamtx/releases/download/$MTX_VERSION/$tgz"
-  echo "${MTX_SHA[$ARCH]}  $tmp/$tgz" | sha256sum -c - >/dev/null || { echo "SHA256 mismatch" >&2; rm -rf "$tmp"; exit 1; }
-  echo "SHA256 OK"
-  tar -xzf "$tmp/$tgz" -C "$tmp" mediamtx
-  install -m 0755 "$tmp/mediamtx" "$DEST/mediamtx"
-  rm -rf "$tmp"
+if [ ! -x "$DEST/mediamtx" ] || ! installed_version="$("$DEST/mediamtx" --version 2>/dev/null)" || [ "$installed_version" != "$MTX_VERSION" ]; then
+  (
+    tgz="mediamtx_${MTX_VERSION}_linux_${ARCH}.tar.gz"
+    tmp="$(mktemp -d "$DEST/.mediamtx.XXXXXXXX")"
+    trap 'rm -rf -- "$tmp"' EXIT
+    echo "downloading MediaMTX $MTX_VERSION ($ARCH)..."
+    curl -fsSL -o "$tmp/$tgz" "https://github.com/bluenviron/mediamtx/releases/download/$MTX_VERSION/$tgz"
+    echo "${MTX_SHA[$ARCH]}  $tmp/$tgz" | sha256sum -c - >/dev/null || { echo "SHA256 mismatch" >&2; exit 1; }
+    echo "SHA256 OK"
+    tar -xzf "$tmp/$tgz" -C "$tmp" mediamtx
+    install -m 0755 "$tmp/mediamtx" "$tmp/mediamtx.new"
+    # Rename on the same filesystem so a running service's binary is not overwritten in place.
+    mv -fT -- "$tmp/mediamtx.new" "$DEST/mediamtx"
+  )
 fi
 
 # 2. settings (kept across runs)

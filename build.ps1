@@ -4,9 +4,9 @@ $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $root    = $PSScriptRoot
-$version = 'v1.21.4'
+$version = 'v1.23.0'
 $zipName = "mediamtx_${version}_windows_amd64.zip"
-$zipSha  = '835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8'
+$zipSha  = '4bd2a2d5347c9644faa1479aacfb6bd7d376870f4b27a60de829ac8d3c5a1534'
 $vendor  = Join-Path $root 'vendor'
 $zip     = Join-Path $vendor $zipName
 

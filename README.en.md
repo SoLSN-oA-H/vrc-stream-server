@@ -24,6 +24,7 @@ Stream OBS from your own Windows PC to your friends in VRChat with low latency.
 - **Japanese IPv6 lines (MAP-E) supported**: picks a reachable port automatically on OCN Virtual Connect and similar lines
 - **Viewers in China have watched without a VPN** (as long as the streamer's global IP isn't blocked)
 - **4 languages, dark mode**: 日本語 / 中文 / English / 한국어. Works outside Japan too (port forwarding is needed in every country; the MAP-E calculation is for Japanese lines only)
+- **In-app updates**: “Check for updates” verifies the signature before installing a new version
 
 ## Download
 
